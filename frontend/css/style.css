@@ -249,6 +249,9 @@ button:disabled { cursor: not-allowed; }
   background: var(--border-strong);
 }
 .conn-dot.is-on { background: var(--ok); }
+.conn-dot:not(.is-on) { background: var(--warn); }
+#settings-open.is-disconnected { background: var(--accent-soft); color: var(--accent); }
+#settings-open.is-disconnected:hover { background: var(--accent-soft); color: var(--accent-hover); }
 
 .icon-moon { display: none; }
 :root[data-theme="dark"] .icon-sun { display: none; }
@@ -746,6 +749,24 @@ details.alert { display: block; }
 .stat-label { font-size: 0.78rem; color: var(--text-3); }
 .stat-value { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
 .stat-sub { font-size: 0.78rem; color: var(--text-3); }
+.stat-warn .stat-value { color: var(--warn); }
+.stat-ok .stat-value { color: var(--ok); }
+
+.progress {
+  display: block;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ok);
+  transition: width 0.3s;
+}
 
 .toolbar {
   display: flex;
@@ -759,9 +780,11 @@ details.alert { display: block; }
 .toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .toolbar-actions .btn { flex: 1 1 auto; }
 
+.result-head { display: none; }
+
 .result-row {
   display: grid;
-  grid-template-columns: 56px 1fr;
+  grid-template-columns: 56px minmax(0, 1fr);
   grid-template-areas:
     "date hours"
     "info info"
@@ -775,6 +798,7 @@ details.alert { display: block; }
 }
 .result-row .day-date { grid-area: date; }
 .result-row.is-off {
+  grid-template-columns: 56px minmax(0, 1fr);
   grid-template-areas: "date info";
   background: var(--surface-2);
   padding: 8px 12px;
@@ -811,8 +835,20 @@ details.alert { display: block; }
 .hours-btn:disabled { opacity: 0.6; }
 
 .result-info { grid-area: info; display: grid; gap: 6px; min-width: 0; }
-.result-tipo { grid-area: tipo; }
-.result-tipo select { width: 100%; }
+.result-tipo {
+  grid-area: tipo;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.result-tipo-label {
+  flex: none;
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--text-3);
+}
+.result-tipo select { flex: 1; width: 100%; min-width: 0; }
 
 .status {
   justify-self: start;
@@ -830,18 +866,58 @@ details.alert { display: block; }
 .status-done { background: var(--ok-soft); color: var(--ok); }
 .status-empty { background: var(--surface-3); color: var(--text-3); }
 
+/* Lançamentos do dia: a coluna nunca cresce além do card (minmax 0) e o texto quebra/trunca. */
 .launched {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 2px;
-  font-size: 0.82rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+.launched li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.launched-text {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.launched-main {
+  font-size: 0.85rem;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.launched-card {
+  font-size: 0.76rem;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.launched-time {
+  flex: none;
+  font-size: 0.85rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
-.launched li { display: flex; justify-content: space-between; gap: 10px; }
-.launched li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.launched li span:last-child { font-variant-numeric: tabular-nums; flex: none; }
 
 /* ---------- diálogos ---------- */
 
@@ -1363,6 +1439,14 @@ details.alert { display: block; }
   .toolbar-actions { width: auto; }
   .toolbar-actions .btn { flex: none; }
 
+  /* Tablet: horas e tipo na mesma linha, lançamentos abaixo. */
+  .result-row {
+    grid-template-columns: 56px minmax(0, 1fr) 190px;
+    grid-template-areas:
+      "date hours tipo"
+      ".    info  info";
+  }
+
   .choice-grid { grid-template-columns: 1fr 1fr; }
 
   .alloc-controls { flex-wrap: nowrap; }
@@ -1430,13 +1514,34 @@ details.alert { display: block; }
   .day-meta { flex: none; text-align: right; }
   .day-warnings, .diverge, .day-balance { text-align: left; }
 
+  .result-head,
   .result-row {
-    grid-template-columns: 64px 240px 1fr 160px;
-    grid-template-areas: "date hours info tipo";
+    grid-template-columns: 64px 230px minmax(0, 1fr) 150px;
     gap: 14px;
+  }
+  .result-head {
+    display: grid;
+    padding: 0 14px 6px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-3);
+  }
+  .result-row {
+    grid-template-areas: "date hours info tipo";
     padding: 10px 14px;
   }
-  .result-row.is-off { grid-template-columns: 64px 1fr; }
+  .result-row.is-off { grid-template-columns: 64px minmax(0, 1fr); }
+  /* O cabeçalho da coluna já diz "Tipo"; o rótulo fica só para leitores de tela. */
+  .result-tipo-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 380px) {

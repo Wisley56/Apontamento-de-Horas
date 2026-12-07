@@ -164,7 +164,7 @@
         <header class="panel-header panel-header-row">
           <div>
             <h1 id="step-3-title">Resultado</h1>
-            <p class="muted">Clique nas horas de um dia para lançar no Businessmap.</p>
+            <p class="muted">Clique nas horas de um dia para lançá-lo, ou lance todos os pendentes de uma vez.</p>
           </div>
           <button type="button" class="btn btn-ghost" data-goto="2">
             <svg class="icon"><use href="#i-chevron-left"></use></svg> Editar horários
@@ -188,11 +188,14 @@
               <svg class="icon"><use href="#i-download"></use></svg> Exportar Excel
             </button>
             <button type="button" class="btn btn-primary" id="launch-pending">
-              <svg class="icon"><use href="#i-send"></use></svg> Lançar dias pendentes
+              <svg class="icon"><use href="#i-send"></use></svg> <span id="launch-pending-label">Lançar dias pendentes</span>
             </button>
           </div>
         </div>
 
+        <div class="result-head" aria-hidden="true">
+          <span>Dia</span><span>Horas</span><span>Situação e lançamentos</span><span>Tipo</span>
+        </div>
         <div id="result-list" class="result-list"></div>
       </section>
 

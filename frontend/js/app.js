@@ -600,14 +600,28 @@ function renderResult() {
   const launched = work.reduce((a, d) => a + Math.min(launchedMinutes(d), dayTotal(d)), 0);
   const pendingDays = work.filter((d) => pendingMinutes(d) > 0).length;
 
+  const pct = total ? Math.round((launched / total) * 100) : 0;
   $("#summary").innerHTML = `
     <div class="stat"><span class="stat-label">Dias úteis</span><strong class="stat-value">${work.length}</strong></div>
     <div class="stat"><span class="stat-label">Total trabalhado</span><strong class="stat-value">${minutesToHHMM(total)}</strong><span class="stat-sub">${minutesToDecimal(total)} h</span></div>
-    <div class="stat"><span class="stat-label">Lançado</span><strong class="stat-value">${minutesToHHMM(launched)}</strong><span class="stat-sub">${total ? Math.round((launched / total) * 100) : 0}% do total</span></div>
-    <div class="stat"><span class="stat-label">Dias pendentes</span><strong class="stat-value">${pendingDays}</strong></div>
+    <div class="stat"><span class="stat-label">Lançado</span><strong class="stat-value">${minutesToHHMM(launched)}</strong>
+      <span class="stat-sub">${pct}% do total</span>
+      <span class="progress" role="progressbar" aria-label="Percentual lançado" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></span>
+    </div>
+    <div class="stat ${pendingDays ? "stat-warn" : total ? "stat-ok" : ""}"><span class="stat-label">Dias pendentes</span><strong class="stat-value">${pendingDays}</strong>
+      <span class="stat-sub">${pendingDays ? `faltam ${minutesToHHMM(total - launched)}` : total ? "tudo lançado" : "—"}</span>
+    </div>
   `;
 
-  $("#launch-pending").disabled = pendingDays === 0;
+  const launchBtn = $("#launch-pending");
+  launchBtn.disabled = pendingDays === 0;
+  $("#launch-pending-label").textContent = pendingDays
+    ? `Lançar ${pendingDays} ${pendingDays === 1 ? "dia pendente" : "dias pendentes"}`
+    : "Nada pendente";
+
+  // "Tipo para todos" reflete o tipo quando todos os dias úteis têm o mesmo.
+  const tipos = new Set(work.map((d) => d.tipo || ""));
+  $("#tipo-all").value = tipos.size === 1 ? [...tipos][0] : "";
 
   $("#result-list").innerHTML = state.days.map((day, i) => {
     const st = dayStatus(day);
@@ -634,10 +648,10 @@ function renderResult() {
         </button>
         <div class="result-info">
           ${statusChip}
-          ${day.launched.length ? `<ul class="launched">${day.launched.map((l) => `<li><span>${esc(l.label)}</span><span>${minutesToHHMM(l.minutes)}</span></li>`).join("")}</ul>` : ""}
+          ${day.launched.length ? `<ul class="launched">${day.launched.map(launchedItemHtml).join("")}</ul>` : ""}
         </div>
         <div class="result-tipo">
-          <label class="sr-only" for="tipo-${i}">Tipo de atividade em ${isoToBr(day.iso)}</label>
+          <label class="result-tipo-label" for="tipo-${i}">Tipo<span class="sr-only"> de atividade em ${isoToBr(day.iso)}</span></label>
           <select id="tipo-${i}" class="select-sm" data-act="tipo" data-i="${i}">
             <option value="">Tipo…</option>
             ${TIPOS.map((t) => `<option ${day.tipo === t ? "selected" : ""}>${t}</option>`).join("")}
@@ -645,6 +659,25 @@ function renderResult() {
         </div>
       </article>`;
   }).join("");
+}
+
+/**
+ * Um lançamento do dia: a subtarefa (o que mais diferencia) em destaque e o card abaixo.
+ * O rótulo salvo tem o formato "#id · título do card › subtarefa".
+ */
+function launchedItemHtml(l) {
+  const label = String(l.label || "");
+  const cut = label.indexOf(" › ");
+  const card = cut >= 0 ? label.slice(0, cut) : label;
+  const sub = cut >= 0 ? label.slice(cut + 3) : "";
+  return `
+    <li title="${esc(label)}">
+      <span class="launched-text">
+        <span class="launched-main">${esc(sub || card)}</span>
+        ${sub ? `<span class="launched-card">${esc(card)}</span>` : ""}
+      </span>
+      <span class="launched-time">${minutesToHHMM(l.minutes)}</span>
+    </li>`;
 }
 
 async function startLaunch(indexes) {
@@ -807,6 +840,8 @@ function renderConnStatus(message, kind) {
 function updateConnectionBadge() {
   const on = !!(getApiKey() && getBmUser());
   $("#conn-dot").classList.toggle("is-on", on);
+  $("#settings-label").textContent = on ? "Configurações" : "Conectar Businessmap";
+  $("#settings-open").classList.toggle("is-disconnected", !on);
   $("#settings-open").title = on ? `Businessmap: ${getBmUser().realname || getBmUser().username}` : "Configurar conexão com o Businessmap";
 }
 
