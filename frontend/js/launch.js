@@ -241,19 +241,39 @@ function pick(card, subtask = null) {
     if (prev && prev.card.board_id === card.board_id && prev.category_id !== undefined) alloc.category_id = prev.category_id;
     L.allocations = [{ ...alloc, value: 100 }];
   } else {
-    const existing = L.allocations.findIndex((a) => allocKey(a) === allocKey(alloc));
+    const existing = L.allocations.findLastIndex((a) => allocKey(a) === allocKey(alloc));
     if (existing >= 0) {
-      // Clicar de novo em um item já escolhido remove-o da divisão.
+      // Clicar de novo em um item já escolhido remove-o da divisão (a última ocorrência,
+      // se a mesma atividade foi duplicada). Para repetir, use "Duplicar" na divisão.
       L.allocations.splice(existing, 1);
       render();
       return;
     }
+    alloc.comment = "";
     const rest = remaining();
     L.allocations.push(alloc);
     if (rest > 0) alloc.value = rest;
     else return distributeEvenly(); // sem tempo sobrando: reparte igualmente entre todas
   }
   render();
+}
+
+/**
+ * Duplica uma atividade da divisão: mesma tarefa, outro lançamento (com comentário próprio).
+ * O tempo da original é repartido ao meio, então a divisão continua fechando no total.
+ */
+function duplicateAllocation(i) {
+  const src = L.allocations[i];
+  if (!src) return;
+  const value = Number(src.value) || 0;
+  let half;
+  if (L.unit === "hours") half = Math.floor(value / 2);
+  else half = Math.floor((value / 2) * 100) / 100;
+  const copy = { ...src, comment: "", value: Math.round((value - half) * 100) / 100 };
+  src.value = half;
+  L.allocations.splice(i + 1, 0, copy);
+  render();
+  content.querySelector(`[data-act="alloc-comment"][data-i="${i + 1}"]`)?.focus();
 }
 
 function distributeEvenly() {
@@ -307,14 +327,16 @@ async function buildReview() {
       const category = a.category_id
         ? categoriesOf(a.card.board_id).items.find((c) => c.category_id === a.category_id) || null
         : null;
-      items.push({ iso: day.iso, tipo: day.tipo || "", card: a.card, subtask: a.subtask, minutes, category });
+      // Na divisão, cada parte tem o próprio comentário; em "tudo em uma", vale o comentário único.
+      const note = (L.mode === "split" ? a.comment : L.comment) || "";
+      items.push({ iso: day.iso, tipo: day.tipo || "", card: a.card, subtask: a.subtask, minutes, category, note });
     });
   }
 
   // Tipo (Melhoria/Correção/Suporte) só vai no comentário quando não há categoria escolhida.
   for (const it of items) {
     const prefix = it.tipo && !it.category ? `[${it.tipo}] ` : "";
-    it.comment = `${prefix}${L.comment.trim()}`.trim();
+    it.comment = `${prefix}${it.note.trim()}`.trim();
   }
 
   // Horas que já existem no Businessmap nesses dias (evita lançamento em dobro).
@@ -409,7 +431,7 @@ function renderMode() {
       <button type="button" class="choice" data-act="mode" data-mode="split">
         ${icon("split", "choice-icon")}
         <strong>Dividir entre atividades</strong>
-        <span>Distribua o tempo entre cards ${L.days.length > 1 ? "por percentual" : "em horas ou percentual"}.</span>
+        <span>Distribua o tempo ${L.days.length > 1 ? "por percentual" : "em horas ou percentual"} entre cards, ou lance mais de uma vez no mesmo card, cada parte com seu comentário.</span>
       </button>
     </div>
     ${L.days.length > 1 ? `<ul class="day-pills">${L.days.map((d) => `<li>${esc(dayLabel(d.iso))} <strong>${minutesToHHMM(d.minutes)}</strong></li>`).join("")}</ul>` : ""}
@@ -444,11 +466,19 @@ function renderAllocations() {
       </div>
       ${L.allocations.length ? `
       <ul class="alloc-list">
-        ${L.allocations.map((a, i) => `
+        ${L.allocations.map((a, i) => {
+          const same = L.allocations.filter((x) => allocKey(x) === allocKey(a));
+          const part = same.length > 1 ? `<span class="tag">Parte ${same.indexOf(a) + 1} de ${same.length}</span>` : "";
+          return `
           <li class="alloc">
             <div class="alloc-card">
-              <strong>${esc(cardLabel(a.card))}</strong>
-              ${a.subtask ? `<span class="muted small">Subtarefa: ${esc(a.subtask.description)}</span>` : ""}
+              <strong title="${esc(cardLabel(a.card))}">${esc(cardLabel(a.card))}</strong>
+              ${a.subtask ? `<span class="muted small" title="${esc(a.subtask.description)}">Subtarefa: ${esc(a.subtask.description)}</span>` : ""}
+              ${part}
+            </div>
+            <div class="alloc-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-act="alloc-dup" data-i="${i}" title="Lançar outra parte do tempo nesta mesma atividade, com outro comentário">${icon("plus")}<span>Duplicar</span></button>
+              <button type="button" class="btn-icon btn-icon-sm" data-act="alloc-remove" data-i="${i}" aria-label="Remover" title="Remover">${icon("trash")}</button>
             </div>
             <div class="alloc-controls">
             ${categorySelect(a, i)}
@@ -459,13 +489,16 @@ function renderAllocations() {
               ${L.unit === "percent" && single ? `<span class="muted small">${minutesToHHMM(splitMinutes(total, L.allocations.map((x) => Number(x.value) || 0))[i] || 0)}</span>` : ""}
             </div>
             </div>
-            <button type="button" class="btn-icon" data-act="alloc-remove" data-i="${i}" aria-label="Remover">${icon("trash")}</button>
-          </li>`).join("")}
+            <label class="sr-only" for="alloc-comment-${i}">Comentário deste lançamento</label>
+            <input type="text" id="alloc-comment-${i}" class="input-sm alloc-comment" maxlength="500" value="${esc(a.comment || "")}" data-act="alloc-comment" data-i="${i}" placeholder="Comentário deste lançamento (opcional)" />
+          </li>`;
+        }).join("")}
       </ul>
       <div class="split-foot">
         <span class="rest ${restClass}">${restText}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-act="even">Dividir igualmente</button>
-      </div>` : `<p class="muted">Adicione duas ou mais atividades da lista abaixo.</p>`}
+      </div>
+      <p class="hint">Fez atividades diferentes na mesma tarefa? Use <strong>Duplicar</strong> para lançá-la mais de uma vez, cada parte com seu tempo e comentário.</p>` : `<p class="muted">Adicione as atividades da lista abaixo. Para lançar várias vezes na mesma tarefa, escolha-a e depois use <strong>Duplicar</strong>.</p>`}
     </div>`;
 }
 
@@ -587,10 +620,11 @@ function renderPick() {
   content.innerHTML = `
     ${renderAllocations()}
     ${renderPicker()}
+    ${L.mode === "single" ? `
     <div class="field">
       <label for="launch-comment">Comentário <span class="muted">(opcional)</span></label>
       <input type="text" id="launch-comment" maxlength="500" value="${esc(L.comment)}" data-act="comment" placeholder="Ex.: Ajustes na tela de cadastro" />
-    </div>
+    </div>` : ""}
     ${L.days.length === 1 && others.length ? `
     <label class="check">
       <input type="checkbox" data-act="apply-others" ${L.applyToOthers ? "checked" : ""} />
@@ -700,6 +734,8 @@ function bind() {
       const card = L.openCard;
       const sub = L.subtasks[card?.card_id]?.items.find((s) => s.subtask_id === Number(el.dataset.sub));
       if (card && sub) pick(card, sub);
+    } else if (act === "alloc-dup") {
+      duplicateAllocation(Number(el.dataset.i));
     } else if (act === "alloc-remove") {
       L.allocations.splice(Number(el.dataset.i), 1);
       render();
@@ -730,6 +766,9 @@ function bind() {
       input?.setSelectionRange(pos, pos);
     } else if (act === "comment") {
       L.comment = el.value;
+    } else if (act === "alloc-comment") {
+      const a = L.allocations[Number(el.dataset.i)];
+      if (a) a.comment = el.value;
     } else if (act === "alloc-pct") {
       L.allocations[Number(el.dataset.i)].value = Number(el.value);
       refreshSplitStatus();

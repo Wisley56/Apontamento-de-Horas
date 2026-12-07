@@ -904,6 +904,14 @@ details.alert { display: block; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.launched-comment {
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .launched-card {
   font-size: 0.76rem;
   color: var(--text-3);
@@ -1065,8 +1073,9 @@ details.alert { display: block; }
   display: grid;
   grid-template-columns: 1fr auto;
   grid-template-areas:
-    "card remove"
-    "value value";
+    "card    actions"
+    "value   value"
+    "comment comment";
   gap: 6px 8px;
   align-items: center;
   padding: 8px 10px;
@@ -1074,7 +1083,21 @@ details.alert { display: block; }
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
-.alloc-card { grid-area: card; display: grid; min-width: 0; }
+.alloc-card { grid-area: card; display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.alloc-card > * { max-width: 100%; }
+.alloc-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  align-self: start;
+}
+.alloc-actions .btn-sm { gap: 4px; padding: 4px 8px; }
+.alloc-actions .btn-sm .icon { width: 15px; height: 15px; }
+.alloc-comment { grid-area: comment; font-family: var(--font); }
+@media (max-width: 420px) {
+  .alloc-actions .btn-sm span { display: none; }
+}
 
 .alloc-controls {
   grid-area: value;
@@ -1106,7 +1129,6 @@ details.alert { display: block; }
 .alloc-value { grid-area: value; display: flex; align-items: center; gap: 6px; }
 .alloc-value input { width: 110px; }
 .alloc-value .unit { color: var(--text-3); }
-.alloc .btn-icon { grid-area: remove; }
 
 .rest { font-size: 0.86rem; font-weight: 600; }
 .rest.is-ok { color: var(--ok); }

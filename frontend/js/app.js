@@ -671,9 +671,10 @@ function launchedItemHtml(l) {
   const card = cut >= 0 ? label.slice(0, cut) : label;
   const sub = cut >= 0 ? label.slice(cut + 3) : "";
   return `
-    <li title="${esc(label)}">
+    <li title="${esc(label)}${l.comment ? `\n“${esc(l.comment)}”` : ""}">
       <span class="launched-text">
         <span class="launched-main">${esc(sub || card)}</span>
+        ${l.comment ? `<span class="launched-comment">“${esc(l.comment)}”</span>` : ""}
         ${sub ? `<span class="launched-card">${esc(card)}</span>` : ""}
       </span>
       <span class="launched-time">${minutesToHHMM(l.minutes)}</span>
@@ -720,6 +721,7 @@ async function startLaunch(indexes) {
           subtask_id: it.subtask?.subtask_id || null,
           logged_time_id: created[k]?.logged_time_id || null,
           minutes: it.minutes,
+          comment: it.note || "",
           label: `${id} · ${it.card.title || ""}${it.subtask ? ` › ${it.subtask.description}` : ""}`,
         });
       });
@@ -752,6 +754,7 @@ function syncLaunched(change) {
     });
     if (item) {
       item.minutes = entry.minutes;
+      if (entry.comment !== undefined) item.comment = entry.comment || "";
       state.days.find((d) => d.iso === entry.date)?.launched.push(item);
     }
     saveDraft();
@@ -770,6 +773,7 @@ function syncLaunched(change) {
         subtask_id: entry.subtask_id || null,
         logged_time_id: entry.logged_time_id,
         minutes: entry.minutes,
+        comment: entry.comment || "",
         label: `${entry.custom_id || `#${entry.card_id}`} · ${entry.card_title || ""}${entry.subtask_id ? ` › ${entry.subtask_description || entry.subtask_id}` : ""}`,
       });
     }
