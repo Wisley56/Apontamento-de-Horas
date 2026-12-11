@@ -32,7 +32,7 @@ export function openLaunch(days, context) {
     days: days.filter((d) => d.minutes > 0),
     screen: "mode",
     mode: null,
-    unit: days.length > 1 ? "percent" : "hours",
+    unit: "hours",
     allocations: [],
     applyToOthers: false,
     comment: "",
@@ -97,21 +97,26 @@ function filteredCards() {
     .slice(0, MAX_RESULTS);
 }
 
+function allocationsForDay(day) {
+  return L.allocations.filter((a) => L.days.length === 1 || a.iso === day.iso);
+}
+
 /** Restante da divisão: minutos (unidade horas) ou pontos percentuais. */
-function remaining() {
+function remaining(day = L.days[0]) {
   if (L.mode === "single") return L.allocations.length ? 0 : 1;
-  if (L.unit === "hours") return allocationRemaining(L.days[0].minutes, L.allocations.map((a) => a.value));
-  const sum = L.allocations.reduce((s, a) => s + (Number(a.value) || 0), 0);
+  const allocations = allocationsForDay(day);
+  if (L.unit === "hours") return allocationRemaining(day.minutes, allocations.map((a) => a.value));
+  const sum = allocations.reduce((s, a) => s + (Number(a.value) || 0), 0);
   return Math.round((100 - sum) * 100) / 100;
 }
 
 /** Texto e estilo do indicador da divisão. */
-function restInfo() {
-  const rest = remaining();
+function restInfo(day) {
+  const rest = remaining(day);
   const label = L.unit === "hours" ? minutesToHHMM(Math.abs(rest)) : `${Math.abs(rest).toLocaleString("pt-BR")}%`;
   if (rest > 0) return { cls: "is-left", text: `Faltam ${label}` };
   if (rest < 0) return { cls: "is-over", text: `Passou ${label}` };
-  if (L.allocations.some((a) => !(Number(a.value) > 0))) return { cls: "is-left", text: "Há atividade sem tempo. Ajuste ou remova." };
+  if (allocationsForDay(day).some((a) => !(Number(a.value) > 0))) return { cls: "is-left", text: "Há atividade sem tempo. Ajuste ou remova." };
   return { cls: "is-ok", text: "Divisão completa" };
 }
 
@@ -119,7 +124,7 @@ function canReview() {
   if (!L.allocations.length) return false;
   if (L.mode === "single") return true;
   if (L.allocations.some((a) => !(Number(a.value) > 0))) return false;
-  return remaining() === 0;
+  return L.days.every((day) => remaining(day) === 0);
 }
 
 // ---------- carregamento de dados ----------
@@ -233,7 +238,8 @@ function findCard(id) {
 }
 
 function pick(card, subtask = null) {
-  const alloc = { card, subtask, value: 0, category_id: defaultCategory(card.board_id) };
+  const day = L.days.find((d) => remaining(d) > 0) || L.days[0];
+  const alloc = { card, subtask, iso: day.iso, value: 0, category_id: defaultCategory(card.board_id) };
   ensureCategories(card.board_id);
   if (L.mode === "single") {
     // Mantém a categoria já escolhida se continuar no mesmo quadro.
@@ -250,7 +256,7 @@ function pick(card, subtask = null) {
       return;
     }
     alloc.comment = "";
-    const rest = remaining();
+    const rest = remaining(day);
     L.allocations.push(alloc);
     if (rest > 0) alloc.value = rest;
     else return distributeEvenly(); // sem tempo sobrando: reparte igualmente entre todas
@@ -277,25 +283,34 @@ function duplicateAllocation(i) {
 }
 
 function distributeEvenly() {
-  const n = L.allocations.length;
-  if (!n) return;
-  if (L.unit === "hours") {
-    splitMinutes(L.days[0].minutes, L.allocations.map(() => 1)).forEach((m, i) => (L.allocations[i].value = m));
-  } else {
-    const base = Math.floor((100 / n) * 100) / 100;
-    L.allocations.forEach((a, i) => (a.value = i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base));
+  for (const day of L.days) {
+    const allocations = allocationsForDay(day);
+    if (!allocations.length) continue;
+    if (L.unit === "hours") {
+      splitMinutes(day.minutes, allocations.map(() => 1)).forEach((m, i) => (allocations[i].value = m));
+    } else {
+      const n = allocations.length;
+      const base = Math.floor((100 / n) * 100) / 100;
+      allocations.forEach((a, i) => (a.value = i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base));
+    }
   }
   render();
 }
 
 function setUnit(unit) {
   if (unit === L.unit) return;
-  const total = L.days[0].minutes;
-  if (unit === "percent") {
-    L.allocations.forEach((a) => (a.value = Math.round(((Number(a.value) || 0) / total) * 10000) / 100));
-  } else {
-    const mins = splitMinutes(total, L.allocations.map((a) => Number(a.value) || 0));
-    L.allocations.forEach((a, i) => (a.value = mins[i]));
+  for (const day of L.days) {
+    const allocations = allocationsForDay(day);
+    const values = allocations.map((a) => Number(a.value) || 0);
+    if (unit === "percent") {
+      const percentages = remaining(day) === 0
+        ? splitMinutes(10000, values).map((v) => v / 100)
+        : values.map((v) => Math.round((v / day.minutes) * 10000) / 100);
+      allocations.forEach((a, i) => (a.value = percentages[i]));
+    } else {
+      const mins = splitMinutes(day.minutes, values);
+      allocations.forEach((a, i) => (a.value = mins[i]));
+    }
   }
   L.unit = unit;
   render();
@@ -311,17 +326,18 @@ async function buildReview() {
     days.sort((a, b) => a.iso.localeCompare(b.iso));
   }
 
-  const weights = L.allocations.map((a) => (L.mode === "single" ? 1 : Number(a.value) || 0));
   const items = [];
   for (const day of days) {
+    const allocations = L.mode === "split" && L.days.length > 1 ? allocationsForDay(day) : L.allocations;
+    const weights = allocations.map((a) => (L.mode === "single" ? 1 : Number(a.value) || 0));
     let minutesList;
     if (L.mode === "single") minutesList = [day.minutes];
-    // Em horas, o dia de origem usa exatamente o informado; os demais dias ("aplicar aos
-    // outros") recebem a mesma proporção, sempre fechando no total de cada dia.
-    else if (L.unit === "hours" && day.iso === L.days[0].iso) minutesList = L.allocations.map((a) => Number(a.value));
+    // Em horas, os dias selecionados usam os valores informados; dias extras
+    // da opção "aplicar aos outros" recebem a proporção do dia de origem.
+    else if (L.unit === "hours" && L.days.some((d) => d.iso === day.iso)) minutesList = allocations.map((a) => Number(a.value));
     else minutesList = splitMinutes(day.minutes, weights);
 
-    L.allocations.forEach((a, idx) => {
+    allocations.forEach((a, idx) => {
       const minutes = minutesList[idx] || 0;
       if (minutes <= 0) return;
       const category = a.category_id
@@ -431,7 +447,7 @@ function renderMode() {
       <button type="button" class="choice" data-act="mode" data-mode="split">
         ${icon("split", "choice-icon")}
         <strong>Dividir entre atividades</strong>
-        <span>Distribua o tempo ${L.days.length > 1 ? "por percentual" : "em horas ou percentual"} entre cards, ou lance mais de uma vez no mesmo card, cada parte com seu comentário.</span>
+        <span>Distribua o tempo em horas ou percentual entre cards, ou lance mais de uma vez no mesmo card, cada parte com seu comentário.${L.days.length > 1 ? " Escolha o dia de cada parte; o percentual é calculado sobre as horas desse dia." : ""}</span>
       </button>
     </div>
     ${L.days.length > 1 ? `<ul class="day-pills">${L.days.map((d) => `<li>${esc(dayLabel(d.iso))} <strong>${minutesToHHMM(d.minutes)}</strong></li>`).join("")}</ul>` : ""}
@@ -451,24 +467,28 @@ function renderAllocations() {
   }
 
   const single = L.days.length === 1;
-  const total = L.days[0].minutes;
-  const { cls: restClass, text: restText } = restInfo();
+  const total = totalMinutes();
 
   return `
     <div class="split-box">
       <div class="split-head">
-        <span class="muted small">Divisão ${single ? `de ${minutesToHHMM(total)}` : "aplicada a cada dia"}</span>
-        ${single ? `
+        <span class="muted small">Divisão de ${minutesToHHMM(total)}${single ? "" : " · vincule cada parte a um dia"}</span>
         <div class="segmented" role="group" aria-label="Unidade da divisão">
           <button type="button" class="${L.unit === "hours" ? "is-active" : ""}" data-act="unit" data-unit="hours">Horas</button>
           <button type="button" class="${L.unit === "percent" ? "is-active" : ""}" data-act="unit" data-unit="percent">%</button>
-        </div>` : ""}
+        </div>
       </div>
+      ${single ? "" : `<p class="hint">Cada parte pertence ao dia selecionado. O percentual usa o total de horas desse dia. Complete a divisão de todos os dias para revisar.</p>`}
       ${L.allocations.length ? `
       <ul class="alloc-list">
         ${L.allocations.map((a, i) => {
           const same = L.allocations.filter((x) => allocKey(x) === allocKey(a));
           const part = same.length > 1 ? `<span class="tag">Parte ${same.indexOf(a) + 1} de ${same.length}</span>` : "";
+          const day = single ? L.days[0] : L.days.find((d) => d.iso === a.iso);
+          const dayAllocations = allocationsForDay(day);
+          const previewMinutes = remaining(day) === 0
+            ? splitMinutes(day.minutes, dayAllocations.map((x) => Number(x.value) || 0))[dayAllocations.indexOf(a)]
+            : Math.round(day.minutes * (Number(a.value) || 0) / 100);
           return `
           <li class="alloc">
             <div class="alloc-card">
@@ -481,12 +501,19 @@ function renderAllocations() {
               <button type="button" class="btn-icon btn-icon-sm" data-act="alloc-remove" data-i="${i}" aria-label="Remover" title="Remover">${icon("trash")}</button>
             </div>
             <div class="alloc-controls">
+            ${single ? "" : `
+            <label class="cat-field" for="alloc-day-${i}">
+              <span class="cat-label">Dia</span>
+              <select id="alloc-day-${i}" class="select-sm" data-act="alloc-day" data-i="${i}">
+                ${L.days.map((d) => `<option value="${d.iso}" ${d.iso === a.iso ? "selected" : ""}>${esc(dayLabel(d.iso))} · ${minutesToHHMM(d.minutes)}</option>`).join("")}
+              </select>
+            </label>`}
             ${categorySelect(a, i)}
             <div class="alloc-value">
               ${L.unit === "hours"
                 ? `<input type="text" inputmode="numeric" class="input-sm" value="${minutesToHHMM(a.value)}" data-act="alloc-hours" data-i="${i}" aria-label="Horas para ${esc(a.card.title)}" placeholder="00:00" />`
                 : `<input type="number" class="input-sm" min="0" max="100" step="0.01" value="${a.value}" data-act="alloc-pct" data-i="${i}" aria-label="Percentual para ${esc(a.card.title)}" /><span class="unit">%</span>`}
-              ${L.unit === "percent" && single ? `<span class="muted small">${minutesToHHMM(splitMinutes(total, L.allocations.map((x) => Number(x.value) || 0))[i] || 0)}</span>` : ""}
+              ${L.unit === "percent" ? `<span class="muted small">${minutesToHHMM(previewMinutes)}</span>` : ""}
             </div>
             </div>
             <label class="sr-only" for="alloc-comment-${i}">Comentário deste lançamento</label>
@@ -495,8 +522,11 @@ function renderAllocations() {
         }).join("")}
       </ul>
       <div class="split-foot">
-        <span class="rest ${restClass}">${restText}</span>
-        <button type="button" class="btn btn-ghost btn-sm" data-act="even">Dividir igualmente</button>
+        <div>${L.days.map((day) => {
+          const { cls, text } = restInfo(day);
+          return `<div class="rest ${cls}" data-day="${day.iso}">${single ? "" : `${esc(dayLabel(day.iso))}: `}${text}</div>`;
+        }).join("")}</div>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="even">Dividir igualmente${single ? "" : " por dia"}</button>
       </div>
       <p class="hint">Fez atividades diferentes na mesma tarefa? Use <strong>Duplicar</strong> para lançá-la mais de uma vez, cada parte com seu tempo e comentário.</p>` : `<p class="muted">Adicione as atividades da lista abaixo. Para lançar várias vezes na mesma tarefa, escolha-a e depois use <strong>Duplicar</strong>.</p>`}
     </div>`;
@@ -796,6 +826,12 @@ function bind() {
         a.category_id = Number(el.value) || null;
         rememberCategory(a.card.board_id, a.category_id);
       }
+    } else if (act === "alloc-day") {
+      const a = L.allocations[Number(el.dataset.i)];
+      if (a && L.days.some((day) => day.iso === el.value)) {
+        a.iso = el.value;
+        render();
+      }
     } else if (act === "apply-others") {
       L.applyToOthers = el.checked;
     }
@@ -808,13 +844,15 @@ function bind() {
 
 /** Atualiza o contador "restante" e o botão sem re-renderizar os inputs (mantém o foco). */
 function refreshSplitStatus() {
-  const restEl = content.querySelector(".rest");
   const btn = footer.querySelector('[data-act="review"]');
   if (btn) btn.disabled = !canReview();
-  if (!restEl) return;
-  const { cls, text } = restInfo();
-  restEl.className = `rest ${cls}`;
-  restEl.textContent = text;
+  for (const day of L.days) {
+    const restEl = content.querySelector(`.rest[data-day="${day.iso}"]`);
+    if (!restEl) continue;
+    const { cls, text } = restInfo(day);
+    restEl.className = `rest ${cls}`;
+    restEl.textContent = `${L.days.length === 1 ? "" : `${dayLabel(day.iso)}: `}${text}`;
+  }
 }
 
 export function closeLaunch() {

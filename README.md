@@ -16,6 +16,7 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
 - **Lançamento no Businessmap:**
   - clique nas horas de um dia, ou em "Lançar dias pendentes";
   - escolha entre **uma atividade** ou **dividir** entre várias (em horas ou %, com a soma sempre fechando no total);
+  - no lançamento de vários dias, vincule cada parte a um dia e informe horas ou percentual das horas pendentes desse dia; a revisão só é liberada quando todos os dias fecham;
   - opção de aplicar a mesma divisão aos outros dias;
   - revisão antes do envio, com aviso se o dia já tem horas lançadas no Businessmap.
 - **Categoria** do tempo (Desenvolvimento, Produto, Reunião Interna…), escolhida por atividade. O app lembra a última categoria usada em cada quadro.
@@ -49,8 +50,8 @@ No Windows, se `python` não for encontrado, use `py app.py`. Depois abra **http
 ## Testes
 
 ```bash
-# Núcleo de cálculo e leitor do ponto (Node 18+)
-node --test frontend/tests/hours.test.mjs
+# Núcleo de cálculo, leitor do ponto e fluxo de lançamento (Node 18+)
+node --test frontend/tests/*.test.mjs
 
 # Cliente/proxy do Businessmap (respostas simuladas, sem chamar a API real)
 cd backend
