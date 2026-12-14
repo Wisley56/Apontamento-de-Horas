@@ -28,7 +28,7 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
   - **remover a categoria**: a API não aceita categoria vazia na edição, então o app cadastra um novo lançamento sem categoria e exclui o antigo (nessa ordem, para nada se perder; se a exclusão falhar, o app avisa). O mesmo recurso é oferecido, com confirmação, se o Businessmap recusar uma mudança de data ou categoria;
   - **excluir** um lançamento, com confirmação.
 - **Exportação Excel** com batidas, totais, tipo, cards lançados e status.
-- **Meu perfil**: o avatar no canto superior direito (visível quando conectado) permite editar os dados pessoais da conta do Businessmap (nome completo, usuário e e-mail) e a foto — carregada do computador (com recorte) ou por link externo. A API v2 não tem upload de arquivos, então a foto recortada é enviada embutida (data URL 160×160) no campo `avatar`. A foto já cadastrada no Businessmap é exibida via `GET /api/bm/me/avatar` (o backend a baixa com a API Key, só do host do Businessmap).
+- **Meu perfil**: o avatar no canto superior direito (visível quando conectado) abre uma tela de consulta com o nome completo, o usuário, o e-mail e a foto cadastrados no Businessmap. Para alterar esses dados, use **Minha conta** no próprio Businessmap.
 - **Interface responsiva** (celular, tablet e desktop), com tema claro e escuro.
 
 ## API Key do Businessmap

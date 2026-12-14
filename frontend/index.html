@@ -50,7 +50,6 @@
         <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
         <symbol id="i-eye"viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
         <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
-        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       </defs>
     </svg>
 
@@ -317,73 +316,37 @@
     </dialog>
 
     <!-- Meu perfil (Detalhes da conta no Businessmap) -->
-    <dialog id="profile-dialog" class="dialog" aria-labelledby="profile-title">
-      <form class="dialog-body" id="profile-form" novalidate>
+    <dialog id="profile-dialog" class="dialog" aria-labelledby="profile-title" aria-describedby="profile-description">
+      <div class="dialog-body">
         <header class="dialog-header">
           <div>
             <h2 id="profile-title">Meu perfil</h2>
-            <p class="muted">Alterações salvas direto na sua conta do Businessmap.</p>
+            <p class="muted" id="profile-description">Para alterar seus dados ou sua foto, acesse Minha conta no Businessmap.</p>
           </div>
           <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button>
         </header>
         <section class="settings-section">
           <h3>Detalhes da conta</h3>
-          <div class="profile-photo">
-            <span class="avatar avatar-lg" id="profile-photo-preview" aria-hidden="true"></span>
-            <div class="profile-photo-actions">
-              <div class="row-actions">
-                <button type="button" class="btn btn-secondary" id="photo-upload-btn"><svg class="icon"><use href="#i-upload"></use></svg> Carregar do computador</button>
-                <button type="button" class="btn btn-ghost" id="photo-url-btn">Definir URL externa</button>
+          <div class="profile-details">
+            <span class="avatar avatar-lg" id="profile-photo" aria-hidden="true"></span>
+            <dl class="form-grid">
+              <div class="field span-2">
+                <dt>Nome completo</dt>
+                <dd id="profile-realname"></dd>
               </div>
-              <input type="file" id="photo-file" accept="image/png,image/jpeg,image/webp" hidden />
-              <div class="field" id="photo-url-field" hidden>
-                <label for="photo-url">Link da imagem</label>
-                <input type="url" id="photo-url" placeholder="https://…" spellcheck="false" />
+              <div class="field">
+                <dt>Nome de usuário</dt>
+                <dd id="profile-username"></dd>
               </div>
-              <p class="hint">PNG, JPEG ou WebP. A foto é recortada em quadrado antes de enviar.</p>
-            </div>
+              <div class="field">
+                <dt>E-mail</dt>
+                <dd id="profile-email"></dd>
+              </div>
+            </dl>
           </div>
-          <div class="form-grid form-grid-2">
-            <div class="field span-2">
-              <label for="profile-realname">Nome completo</label>
-              <input type="text" id="profile-realname" maxlength="100" autocomplete="name" required />
-            </div>
-            <div class="field">
-              <label for="profile-username">Nome de usuário</label>
-              <input type="text" id="profile-username" maxlength="100" autocomplete="username" spellcheck="false" required />
-            </div>
-            <div class="field">
-              <label for="profile-email">E-mail</label>
-              <input type="email" id="profile-email" maxlength="254" autocomplete="email" spellcheck="false" required />
-            </div>
-          </div>
-          <div id="profile-error" class="alert alert-error" hidden></div>
         </section>
         <footer class="dialog-footer">
-          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
-          <button type="submit" class="btn btn-primary" id="profile-save">Salvar</button>
-        </footer>
-      </form>
-    </dialog>
-
-    <!-- Recortar foto -->
-    <dialog id="crop-dialog" class="dialog dialog-sm" aria-labelledby="crop-title">
-      <div class="dialog-body">
-        <header class="dialog-header">
-          <h2 id="crop-title">Recortar foto</h2>
-          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button>
-        </header>
-        <section class="settings-section crop-section">
-          <canvas id="crop-canvas" class="crop-canvas" width="480" height="480" aria-label="Arraste para posicionar a foto"></canvas>
-          <div class="field">
-            <label for="crop-zoom">Zoom</label>
-            <input type="range" id="crop-zoom" min="1" max="4" step="0.01" value="1" />
-          </div>
-          <p class="hint">Arraste a imagem para posicionar; o círculo mostra como a foto vai aparecer.</p>
-        </section>
-        <footer class="dialog-footer">
-          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
-          <button type="button" class="btn btn-primary" id="crop-apply">Cortar imagem</button>
+          <button type="button" class="btn btn-secondary" data-close autofocus>Fechar</button>
         </footer>
       </div>
     </dialog>

@@ -12,9 +12,8 @@ import {
 import { api, bm, getApiKey, setApiKey, clearApiKey, getBmUser, API_BASE } from "./api.js";
 import { openLaunch } from "./launch.js";
 import { initConference, showConference, resetConference } from "./conference.js";
-import { cropAvatar, bindAvatarCrop } from "./avatar-crop.js";
 import {
-  esc, icon, $, $$, storage, toast, withLoading, openDialog, closeDialog, setupDialogs, confirmDialog,
+  esc, icon, $, $$, storage, toast, withLoading, openDialog, setupDialogs, confirmDialog,
   applyTheme, downloadBlob,
 } from "./ui.js";
 
@@ -865,14 +864,12 @@ function updateConnectionBadge() {
   }
 }
 
-async function renderAvatar(el, user, src) {
+async function renderAvatar(el, user) {
   const fallback = () => (el.textContent = initials(user?.realname || user?.username));
   const token = (el.dataset.token = String(Math.random()));
-  if (src === undefined) {
-    if (!el.querySelector("img")) fallback();
-    src = await bm.avatarSrc(user);
-    if (el.dataset.token !== token) return; // outra renderização começou nesse meio-tempo
-  }
+  if (!el.querySelector("img")) fallback();
+  const src = await bm.avatarSrc(user);
+  if (el.dataset.token !== token) return; // outra renderização começou nesse meio-tempo
   if (!src) return fallback();
   const image = new Image();
   image.alt = "";
@@ -891,104 +888,24 @@ function initials(name) {
 
 // ============ Meu perfil ============
 
-const PROFILE_FIELDS = ["realname", "username", "email"];
-let profileUser = null;
-let pendingAvatar = null; // data URL recortada ou link externo ainda não salvo
-
-function showProfileError(message) {
-  const el = $("#profile-error");
-  el.textContent = message || "";
-  el.hidden = !message;
-}
-
-function renderProfilePhoto() {
-  renderAvatar($("#profile-photo-preview"), profileUser, pendingAvatar || undefined);
-}
-
 async function openProfile() {
+  let user;
   try {
-    profileUser = await withLoading("Carregando perfil…", () => bm.me());
+    user = await withLoading("Carregando perfil…", () => bm.me());
   } catch (e) {
     toast(e.message, "error", 5000);
     return;
   }
   updateConnectionBadge();
-  PROFILE_FIELDS.forEach((f) => ($(`#profile-${f}`).value = profileUser[f] || ""));
-  pendingAvatar = null;
-  $("#photo-url").value = "";
-  $("#photo-url-field").hidden = true;
-  renderProfilePhoto();
-  showProfileError("");
+  for (const field of ["realname", "username", "email"]) {
+    $(`#profile-${field}`).textContent = user[field] || "Não informado";
+  }
+  renderAvatar($("#profile-photo"), user);
   openDialog($("#profile-dialog"));
 }
 
 function bindProfile() {
-  bindAvatarCrop();
   $("#profile-open").addEventListener("click", openProfile);
-
-  $("#photo-upload-btn").addEventListener("click", () => $("#photo-file").click());
-  $("#photo-file").addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const cropped = await cropAvatar(file);
-      if (!cropped) return;
-      pendingAvatar = cropped;
-      $("#photo-url").value = "";
-      $("#photo-url-field").hidden = true;
-      showProfileError("");
-      renderProfilePhoto();
-    } catch (err) {
-      showProfileError(err.message);
-    }
-  });
-
-  $("#photo-url-btn").addEventListener("click", () => {
-    $("#photo-url-field").hidden = false;
-    $("#photo-url").focus();
-  });
-  $("#photo-url").addEventListener("change", (e) => {
-    const url = e.target.value.trim();
-    pendingAvatar = url && /^https?:\/\//i.test(url) ? url : null;
-    if (url && !pendingAvatar) showProfileError("Informe um link http(s) de imagem.");
-    else showProfileError("");
-    renderProfilePhoto();
-  });
-
-  $("#profile-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const changes = {};
-    for (const f of PROFILE_FIELDS) {
-      const input = $(`#profile-${f}`);
-      input.value = input.value.trim();
-      if (!input.checkValidity()) {
-        input.focus();
-        return showProfileError(f === "email" ? "Informe um e-mail válido." : "Preencha nome completo e nome de usuário.");
-      }
-      if (input.value !== (profileUser?.[f] || "")) changes[f] = input.value;
-    }
-    const url = $("#photo-url").value.trim();
-    if (url && !/^https?:\/\//i.test(url)) return showProfileError("Informe um link http(s) de imagem.");
-    if (url) pendingAvatar = url;
-    if (pendingAvatar && pendingAvatar !== profileUser?.avatar_url) changes.avatar = pendingAvatar;
-    if (!Object.keys(changes).length) return closeDialog($("#profile-dialog"));
-
-    const save = $("#profile-save");
-    save.disabled = true;
-    showProfileError("");
-    try {
-      profileUser = await bm.updateProfile(changes);
-      pendingAvatar = null;
-      updateConnectionBadge();
-      closeDialog($("#profile-dialog"));
-      toast("Perfil atualizado no Businessmap.", "success");
-    } catch (err) {
-      showProfileError(err.message);
-    } finally {
-      save.disabled = false;
-    }
-  });
 }
 
 function bindSettings() {

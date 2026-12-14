@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import app as backend_app  # noqa: E402
 from services.businessmap_client import (  # noqa: E402
     BusinessmapClient,
     BusinessmapError,
@@ -78,50 +79,48 @@ def test_header_apikey_e_me():
     assert seen == {"apikey": "chave-teste", "path": "/api/v2/me"}
 
 
-def test_editar_perfil_usa_id_do_me_e_envia_so_campos_informados():
+def test_perfil_permite_consultar_dados_e_foto_mas_nao_editar(monkeypatch):
     seen = []
+    user = {
+        "user_id": 42, "username": "ws", "realname": "W S", "email": "ws@example.test",
+        "avatar": "/avatars/abc/80x80",
+    }
 
     def handler(request: httpx.Request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"data": {"user_id": 42, "username": "ws", "realname": "W S", "email": "a@b.com"}})
-        body = json.loads(request.content)
-        seen.append((request.method, request.url.path, body))
-        return httpx.Response(200, json={"data": {"user_id": 42, "username": "ws", **body}})
+        seen.append((request.method, request.url.path, request.headers.get("apikey")))
+        if request.url.path == user["avatar"]:
+            return httpx.Response(200, content=b"\xff\xd8jpeg", headers={"Content-Type": "image/jpeg"})
+        return httpx.Response(200, json={"data": user})
+
+    def fake_client(api_key):
+        assert api_key == "chave-teste"
+        return make_client(handler)
+
+    monkeypatch.setattr(backend_app, "bm_client", fake_client)
 
     async def go():
-        async with make_client(handler) as c:
-            return await c.update_profile(realname="  Wisley Santos ", email="w@x.com")
+        transport = httpx.ASGITransport(app=backend_app.app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test",
+            headers={"X-Businessmap-Key": "chave-teste"},
+        ) as client:
+            profile = await client.get("/api/bm/me")
+            photo = await client.get("/api/bm/me/avatar")
+            update = await client.patch("/api/bm/me", json={"realname": "Nome alterado"})
+            return profile, photo, update
 
-    me = run(go())
-    assert seen == [("PATCH", "/api/v2/users/42", {"realname": "Wisley Santos", "email": "w@x.com"})]
-    assert me == {"user_id": 42, "username": "ws", "realname": "Wisley Santos", "email": "w@x.com",
-                  "avatar": None, "avatar_url": None, "avatar_proxied": False}
-    for bad in ({}, {"realname": "  "}, {"username": "x" * 101}, {"email": "sem-arroba"},
-                {"avatar": "javascript:alert(1)"}, {"avatar": "data:image/svg+xml;base64,PHN2Zz4="},
-                {"avatar": "data:image/png;base64," + "A" * 200_000}):
-        with pytest.raises(ValueError):
-            run(make_client(handler).update_profile(**bad))
-
-
-def test_foto_por_link_ou_imagem_embutida_e_avatar_relativo_vira_url():
-    seen = []
-
-    def handler(request: httpx.Request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"data": {"user_id": 7, "avatar": "/avatars/abc/80x80"}})
-        seen.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": {"user_id": 7, **json.loads(request.content)}})
-
-    async def go(avatar):
-        async with make_client(handler) as c:
-            return await c.me(), await c.update_profile(avatar=avatar)
-
-    me, _ = run(go("https://img.exemplo.com/eu.png"))
-    assert me["avatar_url"] == "https://exemplo.businessmap.io/avatars/abc/80x80"
-    data_url = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
-    _, updated = run(go(data_url))
-    assert seen == [{"avatar": "https://img.exemplo.com/eu.png"}, {"avatar": data_url}]
-    assert updated["avatar_url"] == data_url
+    profile, photo, update = run(go())
+    assert update.status_code == 405
+    assert profile.status_code == 200 and profile.json() == {
+        **user, "avatar_url": "https://exemplo.businessmap.io/avatars/abc/80x80", "avatar_proxied": True,
+    }
+    assert photo.status_code == 200 and photo.headers["content-type"] == "image/jpeg"
+    assert photo.content == b"\xff\xd8jpeg"
+    assert seen == [
+        ("GET", "/api/v2/me", "chave-teste"),
+        ("GET", "/api/v2/me", "chave-teste"),
+        ("GET", "/avatars/abc/80x80", "chave-teste"),
+    ]
 
 
 def test_foto_do_businessmap_e_baixada_sem_vazar_chave_no_redirecionamento():

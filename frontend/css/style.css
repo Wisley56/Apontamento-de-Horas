@@ -279,22 +279,9 @@ button:disabled { cursor: not-allowed; }
 .avatar { overflow: hidden; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar-lg { width: 80px; height: 80px; font-size: 1.6rem; flex: none; }
-.profile-photo { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
-.profile-photo-actions { flex: 1; min-width: 220px; display: grid; gap: 8px; }
-.profile-photo-actions .hint { margin: 0; }
-.crop-section { display: grid; gap: 12px; justify-items: center; }
-.crop-section .field { width: 100%; }
-.crop-canvas {
-  width: min(240px, 70vw, 38vh);
-  height: min(240px, 70vw, 38vh);
-  border-radius: var(--radius-sm);
-  background: var(--surface-3);
-  cursor: grab;
-  touch-action: none;
-}
-.crop-canvas:active { cursor: grabbing; }
-input[type="range"] { width: 100%; accent-color: var(--accent); }
-#profile-form .alert { margin-top: 12px; }
+.profile-details { display: flex; align-items: center; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+.profile-details .form-grid { flex: 1 1 220px; min-width: 0; margin: 0; }
+.profile-details dd { margin: 0; overflow-wrap: anywhere; }
 
 .icon-moon { display: none; }
 :root[data-theme="dark"] .icon-sun { display: none; }
@@ -459,6 +446,7 @@ main.container {
 }
 
 .field label,
+.profile-details dt,
 .paste-label {
   font-size: 0.86rem;
   font-weight: 550;
