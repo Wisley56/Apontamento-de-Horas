@@ -89,6 +89,34 @@ async def bm_me(x_businessmap_key: Optional[str] = Header(None)):
     return await bm_call(x_businessmap_key, lambda c: c.me())
 
 
+@app.get("/api/bm/me/avatar")
+async def bm_me_avatar(x_businessmap_key: Optional[str] = Header(None)):
+    """Foto cadastrada no Businessmap (o navegador não tem login lá para carregá-la direto)."""
+    image = await bm_call(x_businessmap_key, lambda c: c.avatar_image())
+    if not image:
+        raise HTTPException(status_code=404, detail="Sem foto no Businessmap.")
+    content, media_type = image
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+
+
+class ProfileUpdate(BaseModel):
+    realname: Optional[str] = None
+    username: Optional[str] = None
+    email: Optional[str] = None
+    avatar: Optional[str] = None  # URL http(s) ou data URL (PNG/JPEG/WebP) já reduzida no navegador
+
+
+@app.patch("/api/bm/me")
+async def bm_update_me(body: ProfileUpdate, x_businessmap_key: Optional[str] = Header(None)):
+    """Edita os dados pessoais (Detalhes da conta) e a foto do dono da API Key."""
+    return await bm_call(
+        x_businessmap_key,
+        lambda c: c.update_profile(
+            realname=body.realname, username=body.username, email=body.email, avatar=body.avatar
+        ),
+    )
+
+
 @app.get("/api/bm/boards")
 async def bm_boards(x_businessmap_key: Optional[str] = Header(None)):
     return {"boards": await bm_call(x_businessmap_key, lambda c: c.boards())}

@@ -91,6 +91,30 @@ export const bm = {
     return getBmUser() || bm.me();
   },
 
+  /** Dados pessoais (Detalhes da conta): envia só os campos alterados. */
+  async updateProfile(changes) {
+    const user = await request("/api/bm/me", { method: "PATCH", bm: true, body: changes });
+    storage.set(USER_STORAGE, user);
+    if ("avatar" in changes) {
+      for (const key of cardsCache.keys()) if (key.startsWith("avatar:")) cardsCache.delete(key);
+    }
+    return user;
+  },
+
+  /** Endereço exibível da foto; fotos hospedadas no Businessmap vêm pelo backend (com a API Key). */
+  async avatarSrc(user) {
+    if (!user?.avatar_url) return null;
+    if (!user.avatar_proxied) return user.avatar_url;
+    const key = `avatar:${user.avatar}`;
+    if (!cardsCache.has(key)) {
+      const promise = request("/api/bm/me/avatar", { bm: true, raw: true })
+        .then(async (r) => URL.createObjectURL(await r.blob()))
+        .catch(() => null);
+      cardsCache.set(key, promise);
+    }
+    return cardsCache.get(key);
+  },
+
   async boards() {
     if (!cardsCache.has("boards")) cardsCache.set("boards", (await request("/api/bm/boards", { bm: true })).boards);
     return cardsCache.get("boards");

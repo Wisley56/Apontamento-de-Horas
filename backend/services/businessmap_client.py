@@ -10,6 +10,8 @@ Referência: docs/businessmap-openapi.json (Businessmap API v2). Pontos confirma
 - Erros vêm no formato {"error": {"code", "message", "reference", "details"}}.
 - Arrays em query string vão separados por vírgula (ex.: card_ids=1,2,3).
 - GET /me                                  → data.user_id, realname, username, email
+- PATCH /users/{user_id} {realname?, username?, email?, avatar?} → data (User); usado só para o próprio
+     perfil. Não há endpoint de upload na v2: `avatar` é um link (relativo, ex. /avatars/..., ou URL).
 - GET /boards?is_archived=0&fields=...     → data[]
 - GET /cards?owner_user_ids=&board_ids=&state=active&fields=&expand=&page=&per_page=
      → data.pagination + data.data[]. Não existe filtro de co-dono nem busca por texto;
@@ -73,6 +75,25 @@ def _csv(values) -> str:
     return ",".join(str(v) for v in values)
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_AVATAR_URL_RE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
+_AVATAR_DATA_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$")
+MAX_AVATAR_URL_LENGTH = 2000
+MAX_AVATAR_DATA_LENGTH = 200_000
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
+
+
+def validate_avatar(value: str) -> str:
+    value = (value or "").strip()
+    if value.startswith("data:"):
+        if not _AVATAR_DATA_RE.match(value):
+            raise ValueError("Imagem inválida: use PNG, JPEG ou WebP.")
+        if len(value) > MAX_AVATAR_DATA_LENGTH:
+            raise ValueError("Imagem grande demais.")
+        return value
+    if not _AVATAR_URL_RE.match(value) or len(value) > MAX_AVATAR_URL_LENGTH:
+        raise ValueError("Link da foto inválido: use um endereço http(s) de imagem.")
+    return value
 _TAG_RE = re.compile(r"<[^>]+>")
 _BLOCK_RE = re.compile(r"</?(p|div|br|li|ul|ol|h[1-6])\b[^>]*>", re.IGNORECASE)
 
@@ -156,6 +177,8 @@ class BusinessmapClient:
         )
         self._max_retries = max_retries
         self._sleep = sleep
+        self._transport = transport
+        self._timeout = timeout
 
     async def __aenter__(self):
         return self
@@ -244,15 +267,108 @@ class BusinessmapClient:
 
     # ---------- operações ----------
 
-    async def me(self) -> dict:
-        body = await self._request("GET", "/me")
-        data = body.get("data") or {}
+    def _user(self, data: dict) -> dict:
+        avatar = data.get("avatar") or None
         return {
             "user_id": data.get("user_id"),
             "username": data.get("username"),
             "realname": data.get("realname") or data.get("username"),
             "email": data.get("email"),
+            "avatar": avatar,
+            "avatar_url": self._absolute_link(avatar),
+            # Foto hospedada no próprio Businessmap: o navegador não tem login lá, então
+            # o frontend a busca via /api/bm/me/avatar (com a API Key).
+            "avatar_proxied": self._is_own_host(avatar),
         }
+
+    def _is_own_host(self, link: Optional[str]) -> bool:
+        absolute = self._absolute_link(link)
+        if not absolute or absolute.startswith("data:"):
+            return False
+        try:
+            return httpx.URL(absolute).host == self._client.base_url.host
+        except Exception:
+            return False
+
+    async def avatar_image(self) -> Optional[Tuple[bytes, str]]:
+        """
+        Baixa a foto cadastrada no Businessmap. Só busca no host do próprio Businessmap
+        (o servidor não acessa URLs arbitrárias); a API Key não é repassada se houver
+        redirecionamento para outro host (ex.: CDN com link assinado).
+        """
+        me = await self.me()
+        if not me["avatar_proxied"]:
+            return None
+        url = httpx.URL(me["avatar_url"])
+        try:
+            resp = await self._client.get(url)
+            for _ in range(3):
+                if not resp.is_redirect or resp.next_request is None:
+                    break
+                target = resp.next_request.url
+                if target.host == self._client.base_url.host:
+                    resp = await self._client.get(target)
+                else:
+                    async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as anon:
+                        resp = await anon.get(target)
+        except httpx.HTTPError:
+            raise BusinessmapError(502, "Não foi possível baixar a foto do Businessmap.")
+        ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+        if resp.status_code != 200 or not ctype.startswith("image/") or len(resp.content) > MAX_AVATAR_BYTES:
+            return None
+        return resp.content, ctype
+
+    def _absolute_link(self, link: Optional[str]) -> Optional[str]:
+        """Avatares enviados pela tela do Businessmap vêm como caminho relativo (/avatars/...)."""
+        if not link:
+            return None
+        if link.startswith("/") and not link.startswith("//"):
+            url = self._client.base_url
+            return f"{url.scheme}://{url.netloc.decode()}{link}"
+        return link
+
+    async def me(self) -> dict:
+        body = await self._request("GET", "/me")
+        return self._user(body.get("data") or {})
+
+    async def update_profile(
+        self,
+        realname: Optional[str] = None,
+        username: Optional[str] = None,
+        email: Optional[str] = None,
+        avatar: Optional[str] = None,
+    ) -> dict:
+        """
+        PATCH /users/{user_id} do próprio usuário (descoberto via /me): só os dados
+        pessoais de "Detalhes da conta" — nome, usuário, e-mail e foto.
+
+        A API v2 não tem upload de arquivos: `avatar` é um link. Aceita URL http(s)
+        ou a imagem embutida (data URL), que o frontend já envia recortada e reduzida.
+        """
+        body: Dict[str, Any] = {}
+        for field, label, value in (("realname", "Nome", realname), ("username", "Usuário", username)):
+            if value is None:
+                continue
+            value = value.strip()
+            if not 1 <= len(value) <= 100:
+                raise ValueError(f"{label} deve ter entre 1 e 100 caracteres.")
+            body[field] = value
+        if email is not None:
+            email = email.strip()
+            if not _EMAIL_RE.match(email):
+                raise ValueError("E-mail inválido.")
+            body["email"] = email
+        if avatar is not None:
+            body["avatar"] = validate_avatar(avatar)
+        if not body:
+            raise ValueError("Nada para alterar.")
+
+        current = await self.me()
+        if not current.get("user_id"):
+            raise BusinessmapError(502, "Não foi possível identificar o usuário no Businessmap.")
+        resp = await self._request("PATCH", f"/users/{int(current['user_id'])}", json=body)
+        data = (resp.get("data") if isinstance(resp, dict) else None) or {}
+        return self._user({**current, **body, **data})
 
     async def boards(self) -> List[dict]:
         body = await self._request(

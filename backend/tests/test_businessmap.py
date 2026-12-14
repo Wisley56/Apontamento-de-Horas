@@ -78,6 +78,85 @@ def test_header_apikey_e_me():
     assert seen == {"apikey": "chave-teste", "path": "/api/v2/me"}
 
 
+def test_editar_perfil_usa_id_do_me_e_envia_so_campos_informados():
+    seen = []
+
+    def handler(request: httpx.Request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": {"user_id": 42, "username": "ws", "realname": "W S", "email": "a@b.com"}})
+        body = json.loads(request.content)
+        seen.append((request.method, request.url.path, body))
+        return httpx.Response(200, json={"data": {"user_id": 42, "username": "ws", **body}})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.update_profile(realname="  Wisley Santos ", email="w@x.com")
+
+    me = run(go())
+    assert seen == [("PATCH", "/api/v2/users/42", {"realname": "Wisley Santos", "email": "w@x.com"})]
+    assert me == {"user_id": 42, "username": "ws", "realname": "Wisley Santos", "email": "w@x.com",
+                  "avatar": None, "avatar_url": None, "avatar_proxied": False}
+    for bad in ({}, {"realname": "  "}, {"username": "x" * 101}, {"email": "sem-arroba"},
+                {"avatar": "javascript:alert(1)"}, {"avatar": "data:image/svg+xml;base64,PHN2Zz4="},
+                {"avatar": "data:image/png;base64," + "A" * 200_000}):
+        with pytest.raises(ValueError):
+            run(make_client(handler).update_profile(**bad))
+
+
+def test_foto_por_link_ou_imagem_embutida_e_avatar_relativo_vira_url():
+    seen = []
+
+    def handler(request: httpx.Request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": {"user_id": 7, "avatar": "/avatars/abc/80x80"}})
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": {"user_id": 7, **json.loads(request.content)}})
+
+    async def go(avatar):
+        async with make_client(handler) as c:
+            return await c.me(), await c.update_profile(avatar=avatar)
+
+    me, _ = run(go("https://img.exemplo.com/eu.png"))
+    assert me["avatar_url"] == "https://exemplo.businessmap.io/avatars/abc/80x80"
+    data_url = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+    _, updated = run(go(data_url))
+    assert seen == [{"avatar": "https://img.exemplo.com/eu.png"}, {"avatar": data_url}]
+    assert updated["avatar_url"] == data_url
+
+
+def test_foto_do_businessmap_e_baixada_sem_vazar_chave_no_redirecionamento():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.host, request.url.path, request.headers.get("apikey")))
+        if request.url.path == "/api/v2/me":
+            return httpx.Response(200, json={"data": {"user_id": 7, "avatar": "/avatars/abc/80x80"}})
+        if request.url.path == "/avatars/abc/80x80":
+            return httpx.Response(302, headers={"Location": "https://cdn.exemplo.com/v1.token"})
+        return httpx.Response(200, content=b"\xff\xd8jpeg", headers={"Content-Type": "image/jpeg"})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.avatar_image()
+
+    assert run(go()) == (b"\xff\xd8jpeg", "image/jpeg")
+    assert seen[1] == ("exemplo.businessmap.io", "/avatars/abc/80x80", "chave-teste")
+    assert seen[2] == ("cdn.exemplo.com", "/v1.token", None)
+
+
+def test_foto_externa_nao_e_baixada_pelo_servidor():
+    def handler(request: httpx.Request):
+        assert request.url.path == "/api/v2/me"
+        return httpx.Response(200, json={"data": {"user_id": 7, "avatar": "https://outro.com/eu.png"}})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.me(), await c.avatar_image()
+
+    me, image = run(go())
+    assert me["avatar_proxied"] is False and image is None
+
+
 def test_create_many_envia_segundos_em_uma_requisicao():
     bodies = []
 
