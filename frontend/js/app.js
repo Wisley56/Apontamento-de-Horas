@@ -11,6 +11,8 @@ import {
 } from "./hours.js";
 import { api, bm, getApiKey, setApiKey, clearApiKey, getBmUser, API_BASE } from "./api.js";
 import { openLaunch } from "./launch.js";
+import { looksLikePontoReport, parsePontoReport } from "./ponto-report.js";
+import { extractPdfText } from "./pdf-text.js";
 import { reconcileLaunched } from "./launched-sync.js";
 import { initConference, showConference, resetConference } from "./conference.js";
 import {
@@ -27,8 +29,12 @@ const DAY_KINDS = {
   atestado: "Atestado",
   afastamento: "Afastamento",
   banco: "Banco de horas",
+  dayoff: "Day off",
+  folga: "Folga",
   feriado_manual: "Feriado manual",
 };
+// Ocorrência do relatório do ponto (dia sem batidas) → situação do dia.
+const REPORT_KINDS = { dayoff: "dayoff", folga: "folga", ferias: "ferias", atestado: "atestado", afastamento: "afastamento" };
 const SYNC_GAP_MS = 15 * 1000; // não consulta o Businessmap de novo se acabou de consultar
 const TIPOS = ["Melhoria", "Correção", "Suporte"];
 const FALLBACK_UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
@@ -298,10 +304,11 @@ async function fetchHolidays(start, end, uf) {
 }
 
 async function buildPeriod(start, end, uf) {
-  if (!parseISODateLocal(start) || !parseISODateLocal(end)) return toast("Informe as datas inicial e final.", "error");
-  if (end < start) return toast("A data final deve ser igual ou posterior à inicial.", "error");
+  const fail = (message) => (toast(message, "error"), false);
+  if (!parseISODateLocal(start) || !parseISODateLocal(end)) return fail("Informe as datas inicial e final.");
+  if (end < start) return fail("A data final deve ser igual ou posterior à inicial.");
   const isos = eachDay(start, end);
-  if (isos.length > MAX_PERIOD_DAYS) return toast(`Escolha um período de até ${MAX_PERIOD_DAYS} dias.`, "error");
+  if (isos.length > MAX_PERIOD_DAYS) return fail(`Escolha um período de até ${MAX_PERIOD_DAYS} dias.`);
 
   const holidays = await withLoading("Carregando feriados…", () => fetchHolidays(start, end, uf));
   const previous = new Map(state.days.map((d) => [d.iso, d]));
@@ -315,13 +322,80 @@ async function buildPeriod(start, end, uf) {
   state.uf = uf;
   settings.uf = uf;
   saveSettings();
+  $("#start-date").value = start;
+  $("#end-date").value = end;
+  $(".chip[data-range]").forEach((c) => c.classList.remove("is-active"));
   $("#paste-feedback").innerHTML = "";
   goTo(2);
+  return true;
 }
 
 // ============ Passo 2: horários ============
 
+function bindReportImport() {
+  const input = $("#report-file");
+  $("[data-import-report]").forEach((btn) => btn.addEventListener("click", () => input.click()));
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    input.value = "";
+    importReportFile(file);
+  });
+  $("[data-drop-report]").forEach((zone) => {
+    zone.addEventListener("dragover", (e) => {
+      if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      e.preventDefault();
+      zone.classList.add("is-dragover");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("is-dragover"));
+    zone.addEventListener("drop", (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      zone.classList.remove("is-dragover");
+      importReportFile(e.dataTransfer.files[0]);
+    });
+  });
+}
+
+/** Lê o PDF do relatório no navegador, monta o período do relatório e preenche os dias. */
+async function importReportFile(file) {
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+    toast("Escolha o arquivo PDF do relatório do ponto.", "error");
+    return;
+  }
+  let report;
+  try {
+    report = await withLoading("Lendo o relatório do ponto…", async () => parsePontoReport(await extractPdfText(file)));
+  } catch (e) {
+    toast(e.message || "Não foi possível ler o PDF.", "error", 6000);
+    return;
+  }
+  if (!report.days.length) {
+    toast("Não encontrei as batidas nesse PDF. Confira se é o Cartão de Ponto. Se ele for uma imagem escaneada, copie e cole os horários.", "error", 8000);
+    return;
+  }
+  if (await applyReport(report)) $("#paste-input").value = "";
+}
+
+/** Usa o período do próprio relatório (reconstrói o período se for diferente). */
+async function applyReport(report) {
+  if (!report.days.length || !report.period) {
+    $("#paste-feedback").innerHTML = `<div class="alert alert-warn">${icon("alert")} Não reconheci os dias desse relatório do ponto.</div>`;
+    return false;
+  }
+  const { start, end } = report.period;
+  if (start !== state.start || end !== state.end || !state.days.length) {
+    const uf = $("#uf-select").value || state.uf || settings.uf;
+    if (!(await buildPeriod(start, end, uf))) return false;
+  } else if (state.view === "apontar" && state.step !== 2) {
+    goTo(2);
+  }
+  applyParsedDays(report.days, { warnings: report.warnings, report });
+  return true;
+}
+
 function bindHours() {
+  bindReportImport();
   const textarea = $("#paste-input");
   textarea.addEventListener("paste", () => setTimeout(() => applyPaste(textarea.value), 0));
   textarea.addEventListener("change", () => textarea.value.trim() && applyPaste(textarea.value));
@@ -406,20 +480,44 @@ function bindHours() {
 }
 
 function applyPaste(text) {
-  const feedback = $("#paste-feedback");
+  // Texto do relatório "Cartão de Ponto" (ex. copiado do PDF): o período vem do próprio relatório.
+  if (looksLikePontoReport(text)) return applyReport(parsePontoReport(text));
   const { days: parsed, warnings } = parseTimesheet(text);
   if (!parsed.length) {
-    feedback.innerHTML = `<div class="alert alert-warn">${icon("alert")} Não reconheci batidas nesse texto. Copie o espelho de ponto incluindo as datas (dd/mm/aaaa).</div>`;
+    $("#paste-feedback").innerHTML = `<div class="alert alert-warn">${icon("alert")} Não reconheci batidas nesse texto. Copie o espelho de ponto incluindo as datas (dd/mm/aaaa).</div>`;
     return;
   }
+  applyParsedDays(parsed.map((p) => ({ ...p, iso: brToIso(p.date) })), { warnings, text });
+}
 
+/** Situação do dia segundo o relatório, quando ele não tem batidas. */
+function applyReportMarker(day, marker) {
+  day.override = null;
+  if (!marker || !dayStatus(day).workday) return null; // fim de semana/feriado já são dias não úteis
+  if (marker.kind === "feriado") {
+    day.holiday = marker.label;
+    return `Feriado: ${marker.label}`;
+  }
+  const kind = REPORT_KINDS[marker.kind];
+  if (!kind) return null;
+  day.override = kind;
+  return DAY_KINDS[kind];
+}
+
+/**
+ * Preenche os dias do período com o que foi lido (texto colado ou relatório do ponto).
+ * No relatório, ele é a fonte da verdade: também define folgas, day off e feriados.
+ */
+function applyParsedDays(parsed, { warnings = [], text = "", report = null } = {}) {
+  const feedback = $("#paste-feedback");
   const byIso = new Map(state.days.map((d, i) => [d.iso, i]));
   let filled = 0;
   const outside = [];
   const forced = [];
+  const marked = [];
 
   for (const p of parsed) {
-    const iso = brToIso(p.date);
+    const iso = p.iso;
     const idx = byIso.get(iso);
     if (idx === undefined) {
       outside.push(iso);
@@ -427,11 +525,22 @@ function applyPaste(text) {
     }
     const day = state.days[idx];
     day.intervals = p.intervals.length ? p.intervals.map((x) => ({ ...x })) : [{ entry: "", exit: "" }];
-    day.overtime = p.overtime;
-    day.absence = p.absence;
+    day.overtime = p.overtime ?? null;
+    day.absence = p.absence ?? null;
     day.source = "marcacoes";
     const hasPunches = p.intervals.some((x) => x.entry || x.exit);
-    if (hasPunches && !dayStatus(day).workday && !day.override) {
+    if (report) {
+      if (hasPunches) {
+        day.override = null;
+        if (!dayStatus(day).workday) {
+          day.override = "work";
+          forced.push(iso);
+        }
+      } else {
+        const label = applyReportMarker(day, p.marker);
+        if (label) marked.push(`${shortDate(iso)} ${label}`);
+      }
+    } else if (hasPunches && !dayStatus(day).workday && !day.override) {
       day.override = "work";
       forced.push(iso);
     }
@@ -439,12 +548,25 @@ function applyPaste(text) {
   }
 
   const parts = [];
-  if (filled) parts.push(`<div class="alert alert-ok">${icon("check")} ${filled} dia(s) preenchido(s) a partir do texto colado.</div>`);
+  if (report) {
+    const total = state.days.reduce((a, d) => a + dayTotal(d), 0);
+    const withPunches = parsed.filter((p) => p.intervals.length).length;
+    parts.push(`<div class="alert alert-ok">${icon("check")}<div><strong>Relatório do ponto importado:</strong> ${isoToBr(report.period.start)} a ${isoToBr(report.period.end)} · ${withPunches} dia(s) com batidas · total trabalhado <strong>${minutesToHHMM(total)}</strong> (${minutesToDecimal(total)} h)</div></div>`);
+    const b = report.bank;
+    if (b) {
+      const item = (label, value) => (value ? `${label} ${esc(value)}` : "");
+      const line = [item("saldo inicial", b.initial), item("crédito", b.credit), item("débito", b.debit)].filter(Boolean).join(" · ");
+      parts.push(`<div class="alert alert-info">${icon("clock")}<div>Banco de horas no relatório: ${line}${b.final ? `${line ? " · " : ""}<strong>saldo final ${esc(b.final)}</strong>` : ""}</div></div>`);
+    }
+    if (marked.length) parts.push(`<div class="alert alert-info">${icon("alert")} Marcados pelo relatório: ${marked.map(esc).join(", ")}.</div>`);
+  } else if (filled) {
+    parts.push(`<div class="alert alert-ok">${icon("check")} ${filled} dia(s) preenchido(s) a partir do texto colado.</div>`);
+  }
   if (forced.length) parts.push(`<div class="alert alert-info">${icon("alert")} Havia batidas em fim de semana/feriado (${forced.map(shortDate).join(", ")}); esses dias foram marcados como trabalhados.</div>`);
   if (outside.length) {
     outside.sort();
-    const first = [...parsed.map((p) => brToIso(p.date)), state.start].sort()[0];
-    const last = [...parsed.map((p) => brToIso(p.date)), state.end].sort().slice(-1)[0];
+    const first = [...parsed.map((p) => p.iso), state.start].sort()[0];
+    const last = [...parsed.map((p) => p.iso), state.end].sort().slice(-1)[0];
     parts.push(`<div class="alert alert-warn">${icon("alert")}<div>${outside.length} dia(s) do texto estão fora do período (${outside.slice(0, 5).map(shortDate).join(", ")}${outside.length > 5 ? "…" : ""}).
       <button type="button" class="btn btn-ghost btn-sm" id="expand-period" data-start="${first}" data-end="${last}">Ajustar período para ${isoToBr(first)} – ${isoToBr(last)}</button></div></div>`);
   }
@@ -463,7 +585,8 @@ function applyPaste(text) {
 
   renderDays();
   saveDraft();
-  if (filled) toast(`${filled} dia(s) preenchido(s).`, "success");
+  if (report) toast("Relatório do ponto importado.", "success");
+  else if (filled) toast(`${filled} dia(s) preenchido(s).`, "success");
 }
 
 function kindSelect(day, i) {

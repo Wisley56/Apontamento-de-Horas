@@ -49,6 +49,7 @@
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
         <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
         <symbol id="i-eye"viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5m0 0-4 4m4-4 4 4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
         <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
       </defs>
     </svg>
@@ -123,6 +124,16 @@
             <button type="submit" class="btn btn-primary btn-lg">Continuar</button>
           </div>
         </form>
+
+        <div class="import-box" data-drop-report>
+          <div>
+            <strong>Ou importe o relatório do ponto</strong>
+            <p class="muted small">Envie o PDF do Cartão de Ponto: o período, as batidas, folgas e feriados são lidos do próprio relatório. O arquivo é lido só neste navegador.</p>
+          </div>
+          <button type="button" class="btn btn-secondary" data-import-report>
+            <svg class="icon"><use href="#i-upload"></use></svg> Importar PDF do ponto
+          </button>
+        </div>
       </section>
 
       <!-- Passo 2: Horários -->
@@ -137,12 +148,15 @@
           </button>
         </header>
 
-        <div class="paste-box">
-          <label for="paste-input" class="paste-label">Cole aqui os horários copiados do sistema de ponto</label>
+        <div class="paste-box" data-drop-report>
+          <label for="paste-input" class="paste-label">Cole aqui os horários copiados do sistema de ponto, ou importe o PDF do relatório</label>
           <textarea id="paste-input" rows="4" placeholder="Selecione o espelho de ponto, copie (Ctrl+C) e cole aqui (Ctrl+V)." spellcheck="false"></textarea>
           <div class="paste-actions">
             <button type="button" class="btn btn-secondary" id="paste-clipboard">
               <svg class="icon"><use href="#i-paste"></use></svg> Colar da área de transferência
+            </button>
+            <button type="button" class="btn btn-secondary" data-import-report>
+              <svg class="icon"><use href="#i-upload"></use></svg> Importar PDF do ponto
             </button>
             <button type="button" class="btn btn-ghost" id="clear-punches">Limpar batidas</button>
           </div>
@@ -418,6 +432,8 @@
         </footer>
       </form>
     </dialog>
+
+    <input type="file" id="report-file" accept=".pdf,application/pdf" hidden />
 
     <div class="loading" id="loading" hidden>
       <div class="loading-box" role="status">

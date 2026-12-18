@@ -613,6 +613,26 @@ details.alert { display: block; }
   background: var(--surface-2);
 }
 
+.paste-box.is-dragover,
+.import-box.is-dragover {
+  border-color: var(--accent);
+  background: var(--info-soft);
+}
+
+.import-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.import-box p { margin: 4px 0 0; }
+
 .paste-actions {
   display: flex;
   flex-wrap: wrap;
