@@ -14,7 +14,8 @@ Referência: docs/businessmap-openapi.json (Businessmap API v2). Pontos confirma
 - GET /cards?owner_user_ids=&board_ids=&state=active&fields=&expand=&page=&per_page=
      → data.pagination + data.data[]. Não existe filtro de co-dono nem busca por texto;
        co-donos vêm via expand=co_owner_ids e a busca é feita no frontend.
-- GET /cards/{card_id}/subtasks            → data[] (subtask_id, description, owner_user_id, finished_at)
+- POST /openSearch/cards {query DSL}      → hits.hits[]._source (busca por título em todos os quadros)
+- GET /cards/{card_id}/subtasks           → data[] (subtask_id, description, owner_user_id, finished_at)
 - GET /boards/{board_id}/loggedTimeCategories → data[] (category_id)
 - GET /loggedTimeCategories?category_ids=  → data[] (category_id, label, is_enabled)
 - GET /loggedTime?user_ids=&from_date=&to_date=&include_logged_time_for_subtasks=1
@@ -43,6 +44,8 @@ MAX_ENTRIES_PER_BATCH = 500
 MAX_RETRY_WAIT_SECONDS = 15
 MAX_PAGES = 10
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
+SEARCH_LIMIT = 30
+MIN_SEARCH_CHARS = 2
 
 ERROR_MESSAGES = {
     400: "Requisição inválida para o Businessmap.",
@@ -97,6 +100,21 @@ def _unwrap_list(body: Any) -> Tuple[List[dict], Optional[dict]]:
     if isinstance(data, list):
         return data, body.get("pagination")
     return [], None
+
+
+def _card_summary(c: dict) -> dict:
+    """Formato de card usado pelo seletor de lançamento."""
+    return {
+        "card_id": c.get("card_id"),
+        "custom_id": c.get("custom_id"),
+        "title": c.get("title"),
+        "board_id": c.get("board_id"),
+        "owner_user_id": c.get("owner_user_id"),
+        "co_owner_ids": c.get("co_owner_ids") or [],
+        "column_id": c.get("column_id"),
+        "lane_id": c.get("lane_id"),
+        "unfinished_subtask_count": c.get("unfinished_subtask_count") or 0,
+    }
 
 
 def build_logged_time_entry(item: Dict[str, Any], user_id: Optional[int]) -> Dict[str, Any]:
@@ -321,7 +339,13 @@ class BusinessmapClient:
             key=lambda b: (b["name"] or "").lower(),
         )
 
-    async def cards(self, owner_user_id: Optional[int] = None, board_id: Optional[int] = None) -> List[dict]:
+    async def cards(
+        self,
+        owner_user_id: Optional[int] = None,
+        board_id: Optional[int] = None,
+        card_ids: Optional[List[int]] = None,
+        custom_ids: Optional[List[str]] = None,
+    ) -> List[dict]:
         params: Dict[str, Any] = {
             "state": "active",
             "fields": "card_id,custom_id,title,board_id,owner_user_id,column_id,lane_id,unfinished_subtask_count",
@@ -331,21 +355,77 @@ class BusinessmapClient:
             params["owner_user_ids"] = _csv([owner_user_id])
         if board_id:
             params["board_ids"] = _csv([board_id])
+        if card_ids:
+            params["card_ids"] = _csv(card_ids)
+        if custom_ids:
+            params["custom_ids"] = _csv(custom_ids)
         raw = await self._paginate("/cards", params)
+        return [_card_summary(c) for c in raw]
+
+    async def search_cards(self, query: str, limit: int = SEARCH_LIMIT) -> List[dict]:
+        """
+        Busca cards ativos em qualquer quadro (não só os do usuário) pelo número, ID
+        personalizado ou título. Número e ID personalizado vão por GET /cards; o título,
+        pela busca do Businessmap (POST /openSearch/cards).
+        """
+        q = re.sub(r"\s+", " ", str(query or "")).strip().lstrip("#")
+        if len(q) < MIN_SEARCH_CHARS:
+            raise ValueError(f"Digite pelo menos {MIN_SEARCH_CHARS} caracteres para buscar.")
+        found: Dict[int, dict] = {}
+
+        def add(cards: List[dict]):
+            for c in cards:
+                if c.get("card_id") and c["card_id"] not in found and len(found) < limit:
+                    found[c["card_id"]] = c
+
+        if q.isdigit():
+            add(await self.cards(card_ids=[int(q)]))
+        if " " not in q and "," not in q:
+            add(await self.cards(custom_ids=[q]))
+        if q.isdigit() and found:
+            return list(found.values())
+
+        try:
+            add(await self._open_search_cards(q, limit))
+        except BusinessmapError as e:
+            if found:
+                return list(found.values())
+            if e.status in (400, 403, 404):
+                raise BusinessmapError(
+                    e.status,
+                    "A busca por título não está disponível no Businessmap desta conta. "
+                    "Busque pelo número do card ou use a aba Por quadro.",
+                )
+            raise
+        return list(found.values())
+
+    async def _open_search_cards(self, q: str, limit: int) -> List[dict]:
+        body = await self._request(
+            "POST",
+            "/openSearch/cards",
+            json={
+                "size": limit * 2,
+                "_source": [
+                    "card_id", "custom_id", "title", "board_id", "owner_user_id",
+                    "unfinished_subtask_count", "is_archived", "is_discarded",
+                ],
+                "query": {
+                    "multi_match": {
+                        "query": q,
+                        "fields": ["title", "custom_id"],
+                        "type": "bool_prefix",
+                        "operator": "and",
+                    }
+                },
+            },
+        )
+        hits = ((body or {}).get("hits") or {}).get("hits") or []
+        sources = [h.get("_source") or {} for h in hits if isinstance(h, dict)]
         return [
-            {
-                "card_id": c.get("card_id"),
-                "custom_id": c.get("custom_id"),
-                "title": c.get("title"),
-                "board_id": c.get("board_id"),
-                "owner_user_id": c.get("owner_user_id"),
-                "co_owner_ids": c.get("co_owner_ids") or [],
-                "column_id": c.get("column_id"),
-                "lane_id": c.get("lane_id"),
-                "unfinished_subtask_count": c.get("unfinished_subtask_count") or 0,
-            }
-            for c in raw
-        ]
+            _card_summary(s)
+            for s in sources
+            if s.get("card_id") and not s.get("is_archived") and not s.get("is_discarded")
+        ][:limit]
 
     async def subtasks(self, card_id: int) -> List[dict]:
         body = await self._request("GET", f"/cards/{int(card_id)}/subtasks")

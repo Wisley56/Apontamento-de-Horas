@@ -12,10 +12,14 @@ import { esc, icon, $, openDialog, closeDialog, storage, toast, normalizeLabel }
 
 const RECENT_KEY = "bm_recent_cards";
 const MAX_RESULTS = 60;
+const MIN_SEARCH_CHARS = 2;
+const SEARCH_DELAY_MS = 450;
 
 let L = null;          // estado do fluxo atual
 let ctx = null;        // callbacks fornecidos pelo app
 let dialog, content, footer, subtitle;
+let cardsToken = 0;    // descarta respostas de buscas antigas
+let searchTimer;
 
 /**
  * @param {{iso:string, minutes:number, tipo:string}[]} days  dias a lançar (minutos pendentes de cada um)
@@ -89,6 +93,7 @@ function pushRecent(cards) {
 }
 
 function filteredCards() {
+  if (L.tab === "all") return L.cards.slice(0, MAX_RESULTS); // já filtrados pelo Businessmap
   const q = normalizeLabel(L.query);
   const list = L.tab === "recent" ? getRecent() : L.cards;
   if (!q) return list.slice(0, MAX_RESULTS);
@@ -130,21 +135,44 @@ function canReview() {
 // ---------- carregamento de dados ----------
 
 async function loadCards({ refresh = false } = {}) {
+  clearTimeout(searchTimer);
+  const token = ++cardsToken;
+  const searchTerm = L.query.trim();
+  if (L.tab === "all" && searchTerm.length < MIN_SEARCH_CHARS) {
+    L.cards = [];
+    L.cardsLoading = false;
+    L.cardsError = "";
+    render();
+    return;
+  }
   L.cardsLoading = true;
   L.cardsError = "";
   render();
+  let cards = [];
+  let error = "";
   try {
     if (!L.boards.length) L.boards = await bm.boards();
-    if (L.tab === "mine") L.cards = await bm.myCards({ refresh });
-    else if (L.tab === "board" && L.boardId) L.cards = await bm.boardCards(L.boardId, { refresh });
-    else L.cards = [];
+    if (L.tab === "mine") cards = await bm.myCards({ refresh });
+    else if (L.tab === "board" && L.boardId) cards = await bm.boardCards(L.boardId, { refresh });
+    else if (L.tab === "all") cards = await bm.searchCards(searchTerm, { refresh });
   } catch (e) {
-    L.cardsError = e.message;
-    L.cards = [];
-  } finally {
-    L.cardsLoading = false;
-    render();
+    error = e.message;
   }
+  if (token !== cardsToken || !L) return; // outra busca começou nesse meio-tempo
+  L.cards = cards;
+  L.cardsError = error;
+  L.cardsLoading = false;
+  render();
+}
+
+/** Na aba "Buscar em todos", busca no Businessmap enquanto a pessoa digita (com atraso). */
+function scheduleSearch() {
+  clearTimeout(searchTimer);
+  if (L.query.trim().length < MIN_SEARCH_CHARS) {
+    loadCards();
+    return;
+  }
+  searchTimer = setTimeout(() => loadCards(), SEARCH_DELAY_MS);
 }
 
 async function openCard(card) {
@@ -413,6 +441,21 @@ async function send() {
 // ---------- renderização ----------
 
 function render() {
+  // Redesenhar não pode tirar o foco do campo de busca (a busca global responde depois).
+  const active = document.activeElement;
+  const focusAct = active && content.contains(active) && ["query", "subquery"].includes(active.dataset?.act) ? active.dataset.act : null;
+  const caret = focusAct ? [active.selectionStart, active.selectionEnd] : null;
+  renderScreen();
+  if (focusAct) {
+    const input = content.querySelector(`[data-act="${focusAct}"]`);
+    if (input && document.activeElement !== input) {
+      input.focus();
+      try { input.setSelectionRange(...caret); } catch { /* campo sem seleção */ }
+    }
+  }
+}
+
+function renderScreen() {
   subtitle.textContent =
     L.days.length === 1
       ? `${isoToBr(L.days[0].iso)} · ${minutesToHHMM(L.days[0].minutes)} a lançar`
@@ -537,13 +580,19 @@ function renderPicker() {
   const tabs = [
     ["mine", "Meus cards"],
     ["board", "Por quadro"],
+    ["all", "Buscar em todos"],
     ["recent", "Recentes"],
   ];
+  const term = L.query.trim();
+  const searchAllButton = term.length >= MIN_SEARCH_CHARS && L.tab !== "all" && L.tab !== "recent"
+    ? ` <button type="button" class="btn btn-ghost btn-sm" data-act="search-all">${icon("search")} Buscar “${esc(term)}” em todos os quadros</button>`
+    : "";
   let list;
   if (L.cardsLoading && L.tab !== "recent") list = `<div class="list-state"><span class="spinner spinner-sm"></span> Carregando cards…</div>`;
   else if (L.cardsError && L.tab !== "recent") list = `<div class="list-state is-error">${esc(L.cardsError)} <button type="button" class="btn btn-ghost btn-sm" data-act="reload">Tentar de novo</button></div>`;
   else if (L.tab === "board" && !L.boardId) list = `<div class="list-state">Selecione um quadro.</div>`;
-  else if (!cards.length) list = `<div class="list-state">${L.query ? "Nenhum card encontrado para a busca." : L.tab === "recent" ? "Você ainda não lançou horas por aqui." : "Nenhum card ativo encontrado."}</div>`;
+  else if (L.tab === "all" && term.length < MIN_SEARCH_CHARS) list = `<div class="list-state">Digite o nome ou o número do card para buscar em todos os quadros, mesmo os que não são seus.</div>`;
+  else if (!cards.length) list = `<div class="list-state">${L.query ? `Nenhum card encontrado para a busca.${searchAllButton}` : L.tab === "recent" ? "Você ainda não lançou horas por aqui." : "Nenhum card ativo encontrado."}</div>`;
   else {
     list = `<ul class="pick-list" role="list">${cards.map((c) => {
       const hasSubs = c.unfinished_subtask_count > 0;
@@ -580,7 +629,7 @@ function renderPicker() {
           </select>` : ""}
         <div class="search">
           ${icon("search")}
-          <input type="search" placeholder="Buscar por título ou ID" value="${esc(L.query)}" data-act="query" aria-label="Buscar card" />
+          <input type="search" placeholder="${L.tab === "all" ? "Nome ou número do card" : "Buscar por título ou ID"}" value="${esc(L.query)}" data-act="query" aria-label="Buscar card" />
         </div>
       </div>
       ${list}
@@ -594,7 +643,7 @@ function renderCardDetail() {
   const q = normalizeLabel(L.subQuery);
   const items = q ? subs.items.filter((s) => normalizeLabel(s.description).includes(q)) : subs.items;
   const mark = (picked) => `<span class="pick-mark ${L.mode === "split" ? "is-check" : "is-radio"}" aria-hidden="true">${picked ? icon("check") : ""}</span>`;
-  const back = L.tab === "board" && boardName(L.boardId) ? boardName(L.boardId) : { mine: "Meus cards", recent: "Recentes" }[L.tab] || "cards";
+  const back = L.tab === "board" && boardName(L.boardId) ? boardName(L.boardId) : { mine: "Meus cards", recent: "Recentes", all: "Resultados da busca" }[L.tab] || "cards";
 
   let list;
   if (subs.loading) list = `<div class="list-state"><span class="spinner spinner-sm"></span> Carregando subtarefas…</div>`;
@@ -739,10 +788,14 @@ function bind() {
       if (!L.cards.length) loadCards();
     } else if (act === "tab") {
       L.tab = el.dataset.tab;
-      L.query = "";
+      if (L.tab !== "all") L.query = "";
       L.openCard = null;
       if (L.tab === "recent") render();
       else loadCards();
+    } else if (act === "search-all") {
+      L.tab = "all";
+      L.openCard = null;
+      loadCards();
     } else if (act === "reload") {
       L.openCard = null;
       L.subtasks = {};
@@ -789,11 +842,8 @@ function bind() {
     const act = el.dataset.act;
     if (act === "query" || act === "subquery") {
       L[act === "query" ? "query" : "subQuery"] = el.value;
-      const pos = el.selectionStart;
       render();
-      const input = content.querySelector(`[data-act="${act}"]`);
-      input?.focus();
-      input?.setSelectionRange(pos, pos);
+      if (act === "query" && L.tab === "all") scheduleSearch();
     } else if (act === "comment") {
       L.comment = el.value;
     } else if (act === "alloc-comment") {

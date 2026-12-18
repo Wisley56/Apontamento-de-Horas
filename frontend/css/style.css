@@ -1179,7 +1179,11 @@ details.alert { display: block; }
   align-items: center;
   gap: 4px;
   border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { white-space: nowrap; }
 .tab {
   min-height: 40px;
   padding: 6px 12px;
@@ -1369,6 +1373,7 @@ details.alert { display: block; }
   text-align: center;
 }
 .list-state.is-error, .is-error { color: var(--danger); }
+.list-state.list-refreshing { padding: 8px 12px; margin-bottom: 8px; border-style: solid; }
 
 .review-list { display: grid; gap: 10px; }
 

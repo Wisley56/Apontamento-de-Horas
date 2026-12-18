@@ -408,3 +408,72 @@ def test_chave_vazia_e_rejeitada():
     with pytest.raises(BusinessmapError) as exc:
         BusinessmapClient("   ")
     assert exc.value.status == 401
+
+
+# ---------- busca de cards em qualquer quadro ----------
+
+def test_busca_por_numero_usa_card_ids_e_nao_chama_opensearch():
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.params.get("card_ids") == "1234":
+            return httpx.Response(200, json={"data": {"pagination": {"all_pages": 1}, "data": [
+                {"card_id": 1234, "title": "Card de outro time", "board_id": 9}]}})
+        return httpx.Response(200, json={"data": {"pagination": {"all_pages": 1}, "data": []}})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.search_cards("#1234")
+
+    cards = run(go())
+    assert [c["card_id"] for c in cards] == [1234]
+    assert cards[0]["board_id"] == 9
+    assert not any(path.endswith("/openSearch/cards") for _, path, _ in calls)
+    # Sem filtro de dono: a busca não se limita aos cards do usuário.
+    assert all("owner_user_ids" not in params for _, _, params in calls)
+
+
+def test_busca_por_titulo_usa_opensearch_e_ignora_arquivados():
+    seen = {}
+
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("/openSearch/cards"):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"hits": {"hits": [
+                {"_source": {"card_id": 1, "custom_id": "PRJ-1", "title": "Tela de login", "board_id": 3}},
+                {"_source": {"card_id": 2, "title": "Login antigo", "board_id": 3, "is_archived": True}},
+            ]}})
+        return httpx.Response(200, json={"data": {"pagination": {"all_pages": 1}, "data": []}})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.search_cards("login")
+
+    cards = run(go())
+    assert [c["card_id"] for c in cards] == [1]
+    assert seen["body"]["query"]["multi_match"]["query"] == "login"
+
+
+def test_busca_sem_opensearch_devolve_mensagem_amigavel():
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("/openSearch/cards"):
+            return httpx.Response(403, json={"error": {"code": "X", "message": "forbidden"}})
+        return httpx.Response(200, json={"data": {"pagination": {"all_pages": 1}, "data": []}})
+
+    async def go():
+        async with make_client(handler) as c:
+            return await c.search_cards("relatorio mensal")
+
+    with pytest.raises(BusinessmapError) as err:
+        run(go())
+    assert "número do card" in err.value.message
+
+
+def test_busca_exige_termo_minimo():
+    async def go():
+        async with make_client(lambda r: httpx.Response(200, json={})) as c:
+            return await c.search_cards(" a ")
+
+    with pytest.raises(ValueError):
+        run(go())

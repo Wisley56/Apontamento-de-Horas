@@ -129,6 +129,17 @@ export const bm = {
     return cardsCache.get(key);
   },
 
+  /** Cards ativos de qualquer quadro pelo número, ID personalizado ou título. */
+  async searchCards(query, { refresh = false } = {}) {
+    const q = String(query || "").trim();
+    const key = `search:${q.toLowerCase()}`;
+    if (refresh || !cardsCache.has(key)) {
+      const data = await request(`/api/bm/cards/search?${new URLSearchParams({ q })}`, { bm: true });
+      cardsCache.set(key, data.cards);
+    }
+    return cardsCache.get(key);
+  },
+
   async subtasks(cardId) {
     return (await request(`/api/bm/cards/${cardId}/subtasks`, { bm: true })).subtasks;
   },

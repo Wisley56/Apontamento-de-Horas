@@ -120,6 +120,15 @@ async def bm_cards(
     return {"cards": cards}
 
 
+@app.get("/api/bm/cards/search")
+async def bm_search_cards(
+    q: str = Query(..., min_length=1, max_length=200),
+    x_businessmap_key: Optional[str] = Header(None),
+):
+    """Busca cards ativos em qualquer quadro pelo número, ID personalizado ou título."""
+    return {"cards": await bm_call(x_businessmap_key, lambda c: c.search_cards(q))}
+
+
 @app.get("/api/bm/cards/{card_id}/subtasks")
 async def bm_subtasks(card_id: int, x_businessmap_key: Optional[str] = Header(None)):
     return {"subtasks": await bm_call(x_businessmap_key, lambda c: c.subtasks(card_id))}
