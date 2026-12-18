@@ -526,7 +526,7 @@ function bind() {
   );
 
   ["#conf-from", "#conf-to"].forEach((sel) =>
-    $(sel).addEventListener("input", () => $("[data-conf-range]").forEach((c) => c.classList.remove("is-active"))),
+    $(sel).addEventListener("input", () => $$("[data-conf-range]").forEach((c) => c.classList.remove("is-active"))),
   );
   ["#conf-from", "#conf-to"].forEach((sel) => $(sel).addEventListener("change", scheduleDateLoad));
 

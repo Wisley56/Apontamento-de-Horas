@@ -324,7 +324,7 @@ async function buildPeriod(start, end, uf) {
   saveSettings();
   $("#start-date").value = start;
   $("#end-date").value = end;
-  $(".chip[data-range]").forEach((c) => c.classList.remove("is-active"));
+  $$(".chip[data-range]").forEach((c) => c.classList.remove("is-active"));
   $("#paste-feedback").innerHTML = "";
   goTo(2);
   return true;
@@ -334,13 +334,13 @@ async function buildPeriod(start, end, uf) {
 
 function bindReportImport() {
   const input = $("#report-file");
-  $("[data-import-report]").forEach((btn) => btn.addEventListener("click", () => input.click()));
+  $$("[data-import-report]").forEach((btn) => btn.addEventListener("click", () => input.click()));
   input.addEventListener("change", () => {
     const file = input.files?.[0];
     input.value = "";
     importReportFile(file);
   });
-  $("[data-drop-report]").forEach((zone) => {
+  $$("[data-drop-report]").forEach((zone) => {
     zone.addEventListener("dragover", (e) => {
       if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
       e.preventDefault();
