@@ -10,11 +10,13 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
   - rótulo e horário na mesma linha (`Entrada 08:00`);
   - várias batidas na mesma linha, separadas por espaço ou tabulação;
   - `Horas extras` e `Ausências`.
+- **Importar o relatório do ponto (PDF):** no passo 1 ou 2, clique em **Importar PDF do ponto** (ou arraste o arquivo). O app lê o *Cartão de Ponto* no próprio navegador (o arquivo não é enviado a nenhum servidor), monta o período do relatório, preenche as batidas e mostra o total trabalhado e o saldo do banco de horas. Day off, folgas, férias, atestados e feriados do relatório viram a situação do dia. Colar o texto copiado do PDF também funciona.
 - **Cálculo robusto** (em minutos inteiros):
   - avisa sobre batida sem par, intervalos sobrepostos, virada da meia-noite e jornada acima de 12h;
   - quando as batidas diferem de *jornada + HE − AUS* do ponto, mostra um alerta e você escolhe qual valor vale.
 - **Lançamento no Businessmap:**
   - clique nas horas de um dia, ou em "Lançar dias pendentes";
+  - busque o card em **Meus cards**, **Por quadro**, **Recentes** ou **Buscar em todos**, que procura pelo número ou pelo nome em qualquer quadro, mesmo em cards que não são seus;
   - escolha entre **uma atividade** ou **dividir** entre várias (em horas ou %, com a soma sempre fechando no total);
   - no lançamento de vários dias, vincule cada parte a um dia e informe horas ou percentual das horas pendentes desse dia; a revisão só é liberada quando todos os dias fecham;
   - opção de aplicar a mesma divisão aos outros dias;
@@ -22,11 +24,13 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
 - **Categoria** do tempo (Desenvolvimento, Produto, Reunião Interna…), escolhida por atividade. O app lembra a última categoria usada em cada quadro.
 - **Tipo de atividade** (Melhoria, Correção, Suporte): quando a atividade não tem categoria, o tipo vai no início do comentário.
 - **Conferência** (aba no topo): lista os seus lançamentos do Businessmap em um período, com dia, quadro, card, subtarefa, categoria e comentário.
+  - atualiza sozinha ao mudar o período e sempre que você entra na aba (o botão "Buscar lançamentos" continua disponível);
   - filtros por quadro e categoria, e busca por card, ID, subtarefa ou comentário;
   - agrupamento por dia (com comparação ao total trabalhado, quando o dia está no período em apuração) ou por card;
   - **editar** tempo, comentário, data e categoria direto no Businessmap (`PATCH`);
   - **remover a categoria**: a API não aceita categoria vazia na edição, então o app cadastra um novo lançamento sem categoria e exclui o antigo (nessa ordem, para nada se perder; se a exclusão falhar, o app avisa). O mesmo recurso é oferecido, com confirmação, se o Businessmap recusar uma mudança de data ou categoria;
   - **excluir** um lançamento, com confirmação.
+- **Resultado sempre em dia:** ao abrir o passo 3 ou voltar para o Apontar, o app confere em segundo plano (uma consulta) o que está lançado no Businessmap no período. Lançamentos feitos direto no Businessmap ou em outro computador também contam.
 - **Exportação Excel** com batidas, totais, tipo, cards lançados e status.
 - **Meu perfil**: o avatar no canto superior direito (visível quando conectado) abre uma tela de consulta com o nome completo, o usuário, o e-mail e a foto cadastrados no Businessmap. Para alterar esses dados, use **Minha conta** no próprio Businessmap.
 - **Interface responsiva** (celular, tablet e desktop), com tema claro e escuro.
@@ -82,7 +86,10 @@ apontamento-horas/
 │   ├── index.html
 │   ├── css/style.css
 │   ├── js/
-│   │   ├── hours.js     # Cálculo, divisão e leitor do ponto (puro, testável)
+│   │   ├── hours.js     # Cálculo, divisão e leitor do ponto colado (puro, testável)
+│   │   ├── ponto-report.js # Leitor do relatório "Cartão de Ponto" (puro, testável)
+│   │   ├── pdf-text.js  # Texto do PDF no navegador (pdf.js sob demanda)
+│   │   ├── launched-sync.js # Concilia os lançamentos do período com o Businessmap
 │   │   ├── api.js       # Backend + Businessmap (chave no navegador)
 │   │   ├── launch.js    # Fluxo de lançamento
 │   │   ├── conference.js # Conferência: listar, filtrar, editar e excluir lançamentos
@@ -95,6 +102,7 @@ apontamento-horas/
 ## Detalhes da integração
 
 - O tempo é enviado em **segundos** (`minutos × 60`), que é o formato do campo `time` da API, então não há perda por arredondamento.
+- A busca em todos os quadros usa `GET /cards` (`card_ids`/`custom_ids`) para números e `POST /openSearch/cards` para nomes.
 - A conferência usa `GET /loggedTime` e completa card, quadro, subtarefa e categoria. A edição usa `PATCH /loggedTime/{id}` (tempo, comentário, data e categoria), e a exclusão usa `DELETE /loggedTime/{id}`.
 - Todos os lançamentos de um envio vão em um único `POST /loggedTime/createMany`. Se um item for recusado, nenhum é salvo.
 - Limites padrão da API: 30 requisições por minuto e 600 por hora. Ao receber 429 com espera curta, o backend tenta de novo automaticamente.
