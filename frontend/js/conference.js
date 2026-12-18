@@ -25,7 +25,14 @@ const C = {
   group: "day",
 };
 
+const RELOAD_GAP_MS = 10 * 1000; // ao voltar para a aba, não repete a busca feita há instantes
+const DATE_DELAY_MS = 500;
+
 let hooks = {};
+let loadToken = 0;
+let loadedKey = "";   // período da última busca concluída
+let loadedAt = 0;
+let dateTimer;
 let editing = null; // lançamento aberto no diálogo
 
 /**
@@ -37,9 +44,11 @@ export function initConference(h = {}) {
   bind();
 }
 
+/** Ao entrar na aba, a lista é sempre atualizada (sem repetir uma busca de segundos atrás). */
 export function showConference() {
-  if (!C.loaded && !C.loading && getApiKey()) load();
-  render();
+  const fresh = C.loaded && loadedKey === `${C.from}|${C.to}` && Date.now() - loadedAt < RELOAD_GAP_MS;
+  if (!C.loading && !fresh && getApiKey()) load();
+  else render();
 }
 
 /** Chamado quando a chave muda (outra conta → outra lista). */
@@ -47,6 +56,9 @@ export function resetConference() {
   C.entries = [];
   C.loaded = false;
   C.error = "";
+  C.loading = false;
+  loadedKey = "";
+  loadToken++;
 }
 
 // ---------- período ----------
@@ -79,20 +91,43 @@ async function load() {
     toast("Informe um período válido.", "error");
     return;
   }
+  clearTimeout(dateTimer);
+  const token = ++loadToken;
+  const key = `${C.from}|${C.to}`;
   C.loading = true;
   C.error = "";
   render();
+  let entries = [];
+  let error = "";
   try {
-    C.entries = await bm.conference(C.from, C.to);
-    C.loaded = true;
+    entries = await bm.conference(C.from, C.to);
   } catch (e) {
-    C.error = e.message;
-    C.entries = [];
-  } finally {
-    C.loading = false;
-    fillFilters();
-    render();
+    error = e.message;
   }
+  if (token !== loadToken) return; // outra busca começou depois desta
+  C.entries = entries;
+  C.error = error;
+  C.loaded = !error;
+  C.loading = false;
+  if (!error) {
+    loadedKey = key;
+    loadedAt = Date.now();
+  }
+  fillFilters();
+  render();
+}
+
+/** Datas digitadas: busca sozinho, com um pequeno atraso, quando o período for válido. */
+function scheduleDateLoad() {
+  clearTimeout(dateTimer);
+  const from = $("#conf-from").value;
+  const to = $("#conf-to").value;
+  if (!from || !to || to < from) return;
+  dateTimer = setTimeout(() => {
+    C.from = from;
+    C.to = to;
+    load();
+  }, DATE_DELAY_MS);
 }
 
 // ---------- filtros ----------
@@ -150,7 +185,7 @@ function render() {
     list.innerHTML = `<div class="empty-state">${icon("settings")}<p>Configure sua API Key do Businessmap para conferir os lançamentos.</p><button type="button" class="btn btn-primary" data-conf-act="settings">Abrir configurações</button></div>`;
     return;
   }
-  if (C.loading) {
+  if (C.loading && !C.loaded) {
     summary.innerHTML = "";
     list.innerHTML = `<div class="list-state"><span class="spinner spinner-sm"></span> Buscando lançamentos no Businessmap…</div>`;
     return;
@@ -166,6 +201,8 @@ function render() {
     return;
   }
 
+  // Atualizando com uma lista já na tela: mantém a lista e mostra o aviso no topo.
+  const refreshing = C.loading ? `<div class="list-state list-refreshing"><span class="spinner spinner-sm"></span> Atualizando…</div>` : "";
   const items = filtered();
   const days = new Set(items.map((e) => e.date));
   const cards = new Set(items.map((e) => e.card_id));
@@ -177,11 +214,11 @@ function render() {
     <div class="stat"><span class="stat-label">Cards</span><strong class="stat-value">${cards.size}</strong></div>`;
 
   if (!items.length) {
-    list.innerHTML = `<div class="list-state">${C.entries.length ? "Nenhum lançamento corresponde aos filtros." : `Nenhum lançamento seu entre ${isoToBr(C.from)} e ${isoToBr(C.to)}.`}</div>`;
+    list.innerHTML = refreshing + `<div class="list-state">${C.entries.length ? "Nenhum lançamento corresponde aos filtros." : `Nenhum lançamento seu entre ${isoToBr(C.from)} e ${isoToBr(C.to)}.`}</div>`;
     return;
   }
 
-  list.innerHTML = C.group === "card" ? renderByCard(items) : renderByDay(items);
+  list.innerHTML = refreshing + (C.group === "card" ? renderByCard(items) : renderByDay(items));
 }
 
 function entryHtml(e, context) {
@@ -489,8 +526,9 @@ function bind() {
   );
 
   ["#conf-from", "#conf-to"].forEach((sel) =>
-    $(sel).addEventListener("input", () => $$("[data-conf-range]").forEach((c) => c.classList.remove("is-active"))),
+    $(sel).addEventListener("input", () => $("[data-conf-range]").forEach((c) => c.classList.remove("is-active"))),
   );
+  ["#conf-from", "#conf-to"].forEach((sel) => $(sel).addEventListener("change", scheduleDateLoad));
 
   $("#conf-form").addEventListener("submit", (e) => {
     e.preventDefault();

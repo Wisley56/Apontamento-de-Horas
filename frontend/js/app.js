@@ -11,6 +11,7 @@ import {
 } from "./hours.js";
 import { api, bm, getApiKey, setApiKey, clearApiKey, getBmUser, API_BASE } from "./api.js";
 import { openLaunch } from "./launch.js";
+import { reconcileLaunched } from "./launched-sync.js";
 import { initConference, showConference, resetConference } from "./conference.js";
 import {
   esc, icon, $, $$, storage, toast, withLoading, openDialog, setupDialogs, confirmDialog,
@@ -28,6 +29,7 @@ const DAY_KINDS = {
   banco: "Banco de horas",
   feriado_manual: "Feriado manual",
 };
+const SYNC_GAP_MS = 15 * 1000; // não consulta o Businessmap de novo se acabou de consultar
 const TIPOS = ["Melhoria", "Correção", "Suporte"];
 const FALLBACK_UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
 
@@ -187,7 +189,10 @@ function goTo(step, { silent = false } = {}) {
     btn.disabled = n > 1 && !state.days.length;
   });
   if (step === 2) renderDays();
-  if (step === 3) renderResult();
+  if (step === 3) {
+    renderResult();
+    syncLaunchedFromBm();
+  }
   saveDraft();
   if (!silent) window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -738,6 +743,34 @@ async function startLaunch(indexes) {
       toast("Horas lançadas no Businessmap.", "success");
     },
   });
+}
+
+// ============ Resultado ← Businessmap ============
+
+const sync = { token: 0, key: "", at: 0 };
+
+/**
+ * Atualiza os lançamentos dos dias com o que está no Businessmap, em segundo plano:
+ * uma única consulta (GET /loggedTime), sem travar a tela nem o envio das horas.
+ */
+async function syncLaunchedFromBm() {
+  if (!getApiKey() || !state.days.length || !state.start || !state.end) return;
+  const key = `${state.start}|${state.end}`;
+  if (sync.key === key && Date.now() - sync.at < SYNC_GAP_MS) return;
+  const token = ++sync.token;
+  sync.key = key;
+  sync.at = Date.now(); // conta também a consulta em andamento
+  let entries;
+  try {
+    entries = await bm.loggedTime(state.start, state.end);
+  } catch {
+    if (token === sync.token) sync.at = 0; // falhou: tenta de novo na próxima vez
+    return;
+  }
+  if (token !== sync.token || key !== `${state.start}|${state.end}`) return;
+  if (!reconcileLaunched(state.days, entries)) return;
+  saveDraft();
+  if (state.view === "apontar" && state.step === 3) renderResult();
 }
 
 // ============ Conferência ↔ Apontar ============
