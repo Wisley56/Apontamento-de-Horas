@@ -20,6 +20,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from pydantic import BaseModel, Field
 
 from services.businessmap_client import BusinessmapClient, BusinessmapError
+from services.github_client import GithubClient
+from services.github_error import GithubError
 from services.holidays_service import get_holidays_for_period, get_states_list
 
 app = FastAPI(
@@ -37,7 +39,7 @@ app.add_middleware(
     allow_origins=_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Businessmap-Key"],
+    allow_headers=["Content-Type", "X-Businessmap-Key", "X-Github-Token"],
 )
 
 
@@ -178,6 +180,20 @@ async def bm_create_logged_time(batch: LoggedTimeBatch, x_businessmap_key: Optio
     items = [i.model_dump() for i in batch.items]
     created = await bm_call(x_businessmap_key, lambda c: c.create_logged_times(items, batch.user_id))
     return {"created": created, "count": len(created)}
+
+
+# ============ GitHub ============
+
+@app.get("/api/github/pulls")
+async def github_pulls(scope: str = Query(max_length=1000), x_github_token: Optional[str] = Header(None)):
+    """Pull requests abertos, integrados há pouco e os que esperam revisão do usuário."""
+    try:
+        async with GithubClient(x_github_token or "") as client:
+            return await client.pull_requests(scope)
+    except GithubError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 # ============ Kanban ============
