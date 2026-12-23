@@ -47,6 +47,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from services.kanban_board import build_board, build_card
+from .kanban_overview import build_overview, is_kanban
 
 DEFAULT_BASE_URL = "https://lugardegente.businessmap.io/api/v2"
 MAX_MINUTES_PER_ENTRY = 24 * 60
@@ -58,6 +59,9 @@ SEARCH_LIMIT = 30
 MIN_SEARCH_CHARS = 2
 KANBAN_PAGE_SIZE = 1000
 KANBAN_MAX_PAGES = 3
+# Seções lidas no resumo dos times: primeiro o que está em jogo, depois Backlog e Concluído.
+OVERVIEW_SECTIONS = ((2, 3), (1, 4))
+OVERVIEW_MAX_PAGES = 4  # por grupo de seções; a API permite 30 consultas por minuto
 CARD_CHANGE_FIELDS = ("owner_user_id", "priority", "deadline", "co_owner_ids_to_add", "co_owner_ids_to_remove")
 
 ERROR_MESSAGES = {
@@ -740,14 +744,44 @@ class BusinessmapClient:
             "expand": "co_owner_ids,checked_column_checklist_items",
             "per_page": KANBAN_PAGE_SIZE,
         }
+        cards, truncated = await self._kanban_cards(params, KANBAN_MAX_PAGES)
+        return build_board(structure, cards, truncated)
+
+    async def _kanban_cards(self, params: dict, max_pages: int) -> Tuple[List[dict], bool]:
+        """Cards até o limite de páginas, e se ficou algum de fora."""
         cards: List[dict] = []
         all_pages = page = 1
-        while page <= min(all_pages, KANBAN_MAX_PAGES):
+        while page <= min(all_pages, max_pages):
             data, pagination = _unwrap_list(await self._request("GET", "/cards", params={**params, "page": page}))
             cards.extend(data)
             all_pages = int((pagination or {}).get("all_pages") or 1)
             page += 1
-        return build_board(structure, cards, truncated=all_pages > KANBAN_MAX_PAGES)
+        return cards, all_pages > max_pages
+
+    async def kanban_overview(self, user_id: int, only_mine: bool = True) -> dict:
+        """Times (os do usuário ou todos) e seus cards ativos, sem abrir quadro por quadro."""
+        query = {"is_archived": 0, "fields": "board_id,workspace_id,name,type", "expand": "structure"}
+        boards, _ = _unwrap_list(await self._request("GET", "/boards", params={**query, **({"if_assigned": 1} if only_mine else {})}))
+        boards = [b for b in boards if is_kanban(b)]
+        if not boards:
+            return build_overview([], [])
+        params: Dict[str, Any] = {
+            "state": "active",
+            "fields": "card_id,custom_id,title,board_id,column_id,section,owner_user_id,size,priority,deadline,"
+                      "in_current_position_since,is_blocked,block_reason",
+            "expand": "co_owner_ids",
+            "per_page": KANBAN_PAGE_SIZE,
+        }
+        scope = {"board_ids": _csv([b["board_id"] for b in boards])} if only_mine else {}
+        cards: List[dict] = []
+        truncated = False
+        for sections in OVERVIEW_SECTIONS:
+            found, cut = await self._kanban_cards({**params, **scope, "sections": _csv(sections)}, OVERVIEW_MAX_PAGES)
+            cards.extend(found)
+            truncated = truncated or cut
+        if truncated:  # os cards do próprio usuário nunca podem faltar
+            cards.extend((await self._kanban_cards({**params, **scope, "owner_user_ids": _csv([int(user_id)])}, 1))[0])
+        return build_overview(boards, cards, truncated)
 
     async def move_card(
         self,

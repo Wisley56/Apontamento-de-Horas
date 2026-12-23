@@ -188,6 +188,14 @@ async def bm_kanban_directory(x_businessmap_key: Optional[str] = Header(None)):
     return await bm_call(x_businessmap_key, lambda c: c.kanban_directory())
 
 
+@app.get("/api/bm/kanban/overview")
+async def bm_kanban_overview(
+    user_id: int, scope: Literal["mine", "all"] = "mine", x_businessmap_key: Optional[str] = Header(None)
+):
+    """Times e cards ativos para "Meu foco" e "Todos os times"."""
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_overview(user_id, only_mine=scope == "mine"))
+
+
 @app.get("/api/bm/kanban/boards/{board_id}")
 async def bm_kanban_board(board_id: int, x_businessmap_key: Optional[str] = Header(None)):
     return await bm_call(x_businessmap_key, lambda c: c.kanban(board_id))
