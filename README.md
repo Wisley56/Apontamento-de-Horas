@@ -51,6 +51,12 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
 - **Meu perfil**: o avatar no canto superior direito (visível quando conectado) abre uma tela de consulta com o nome completo, o usuário, o e-mail e a foto cadastrados no Businessmap. Para alterar esses dados, use **Minha conta** no próprio Businessmap.
 - **Interface responsiva** (celular, tablet e desktop), com tema claro e escuro.
 
+## Pull requests do GitHub (opcional)
+
+Em **Configurações**, informe um token do GitHub com leitura de *Pull requests* (e de *Contents* e *Commit statuses*, para o CI) e a organização ou os repositórios do time. O Kanban passa a mostrar a situação do PR em cada card, e **Meu foco**, os reviews que esperam por você.
+
+Um PR é ligado ao card quando tem o número (3 dígitos ou mais) ou o ID personalizado dele na branch ou no título, ou o link do card na descrição. São lidos os PRs abertos e os integrados nos últimos 14 dias. O token fica só no navegador e vai ao backend pelo header `X-Github-Token`, que o repassa ao GitHub sem gravar nem registrar em log.
+
 ## API Key do Businessmap
 
 1. No Businessmap, clique no canto superior direito → **My Account** → **API** → **Show API key**.
@@ -84,6 +90,7 @@ python -m pytest
 
 | Variável | Padrão | Uso |
 | --- | --- | --- |
+| `GITHUB_GRAPHQL_URL` | `https://api.github.com/graphql` | Endereço da API GraphQL do GitHub |
 | `BUSINESSMAP_BASE_URL` | `https://lugardegente.businessmap.io/api/v2` | Endereço da API v2 |
 | `ALLOWED_ORIGINS` | `*` | Origens permitidas no CORS, separadas por vírgula |
 | `PORT` | `8000` | Porta (apenas `python app.py`) |
@@ -97,6 +104,8 @@ apontamento-horas/
 │   ├── services/
 │   │   ├── businessmap_client.py    # Cliente da API v2 do Businessmap
 │   │   ├── kanban_board.py          # Monta o quadro Kanban (puro, testável)
+│   │   ├── github_client.py, github_error.py # Busca de pull requests no GitHub
+│   │   ├── pull_requests.py         # Situação dos pull requests (puro, testável)
 │   │   ├── kanban_overview.py       # Resumo de vários times (puro, testável)
 │   │   └── holidays_service.py      # Feriados por UF
 │   └── tests/
@@ -122,6 +131,9 @@ apontamento-horas/
 │   │   ├── kanban-overview.js # Regras de Meu foco e Todos os times (puro, testável)
 │   │   ├── kanban-overview-screen.js # Busca e ações dessas duas visões
 │   │   ├── kanban-focus-view.js, kanban-teams-view.js, kanban-overview-line.js # HTML das duas visões
+│   │   ├── github.js, github-settings.js # Token e configuração do GitHub
+│   │   ├── pull-requests.js # Vínculo e situação dos PRs (puro, testável)
+│   │   ├── pulls-store.js, pulls-view.js # PRs carregados e seu HTML
 │   │   ├── kanban-options.js # Opções dos campos de seleção
 │   │   ├── kanban-new-card-dialog.js, kanban-block-dialog.js # Diálogos do Kanban
 │   │   ├── kanban-co-owners.js # Campo de corresponsáveis
