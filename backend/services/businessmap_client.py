@@ -201,7 +201,13 @@ class BusinessmapClient:
 
     # ---------- infraestrutura ----------
 
-    async def _request(self, method: str, path: str, params: Optional[dict] = None, json: Any = None) -> Any:
+    async def _request(
+        self, method: str, path: str, params: Optional[dict] = None, json: Any = None, creates: bool = False
+    ) -> Any:
+        """
+        `creates`: a chamada cria algo. Num 502/503/504 não dá para saber se foi gravado,
+        então ela não é repetida, para não duplicar. O 429 é recusado antes de gravar.
+        """
         attempt = 0
         while True:
             try:
@@ -220,7 +226,7 @@ class BusinessmapClient:
                     raise BusinessmapError(502, "Resposta inesperada do Businessmap.")
 
             error = self._parse_error(response)
-            retryable = response.status_code in (429, 502, 503, 504)
+            retryable = response.status_code == 429 or (not creates and response.status_code in (502, 503, 504))
             if retryable and attempt < self._max_retries:
                 wait = self._retry_wait(response, error, attempt)
                 if wait is not None:
@@ -627,7 +633,7 @@ class BusinessmapClient:
         Se a exclusão falhar, o novo já existe e o antigo continua — o chamador é avisado.
         """
         entry = build_logged_time_entry(item, user_id)
-        resp = await self._request("POST", "/loggedTime", json=entry)
+        resp = await self._request("POST", "/loggedTime", json=entry, creates=True)
         created = resp.get("data") or {}
         new_entry = {
             "logged_time_id": created.get("logged_time_id"),
@@ -653,7 +659,7 @@ class BusinessmapClient:
                 entries.append(build_logged_time_entry(item, user_id))
             except ValueError as e:
                 raise ValueError(f"Lançamento {idx}: {e}")
-        body = await self._request("POST", "/loggedTime/createMany", json={"logged_times": entries})
+        body = await self._request("POST", "/loggedTime/createMany", json={"logged_times": entries}, creates=True)
         created, _ = _unwrap_list(body)
         return [
             {
