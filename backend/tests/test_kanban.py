@@ -192,3 +192,123 @@ def test_mover_nao_sobrescreve_a_movimentacao_de_outra_pessoa():
     with pytest.raises(BusinessmapError) as err:
         call(move_handler(seen, column_id=4), lambda c: c.move_card(9, 2, 20, 31, 20))
     assert err.value.status == 409 and seen == []
+
+
+# ---------- ações no card ----------
+
+def recorder(seen, response=None):
+    def handler(request: httpx.Request):
+        body = json.loads(request.content) if request.content else None
+        seen.append((request.method, request.url.path.removeprefix("/api/v2"), body))
+        return response or httpx.Response(204)
+    return handler
+
+
+def test_editar_envia_so_o_que_mudou_e_nulo_limpa():
+    seen = []
+    call(recorder(seen), lambda c: c.update_card(9, {"owner_user_id": None}))
+    call(recorder(seen), lambda c: c.update_card(9, {"deadline": "2026-01-31", "title": "ignorado"}))
+    assert [b for _, _, b in seen] == [{"owner_user_id": None}, {"deadline": "2026-01-31T23:59:59+00:00"}]
+    for invalid in ({}, {"deadline": "31/01"}, {"priority": 9}):
+        with pytest.raises(ValueError):
+            call(recorder(seen), lambda c: c.update_card(9, invalid))
+    assert len(seen) == 2
+
+
+def test_incluir_e_remover_corresponsaveis():
+    seen = []
+    call(recorder(seen), lambda c: c.update_card(9, {"co_owner_ids_to_add": [5]}))
+    call(recorder(seen), lambda c: c.update_card(9, {"co_owner_ids_to_remove": [5]}))
+    created = httpx.Response(200, json={"data": [{"card_id": 50, "column_id": 1, "lane_id": 20, "co_owner_ids": [5, 6]}]})
+    card = call(recorder(seen, created), lambda c: c.create_card("Novo", 1, 20, co_owner_ids_to_add=[5, 6]))
+    assert [b for _, _, b in seen] == [
+        {"co_owner_ids_to_add": [5]},
+        {"co_owner_ids_to_remove": [5]},
+        {"title": "Novo", "column_id": 1, "lane_id": 20, "co_owner_ids_to_add": [5, 6]},
+    ]
+    assert card["co_owner_ids"] == [5, 6]
+
+
+def test_mover_para_a_raia_de_outra_pessoa_e_uma_gravacao_so():
+    seen = []
+    call(move_handler(seen), lambda c: c.move_card(9, 2, 20, 31, 20, changes={"owner_user_id": 5}))
+    assert seen == [{"owner_user_id": 5, "column_id": 31, "lane_id": 20}]
+
+
+def test_criar_card():
+    seen = []
+    created = httpx.Response(200, json={"data": [{"card_id": 50, "title": "Novo", "column_id": 1, "lane_id": 20}]})
+    card = call(recorder(seen, created), lambda c: c.create_card(
+        " Novo ", 1, 20, description="a < b\n\nfim", type_id=2, parent_card_id=8, owner_user_id=None, priority=2))
+    assert seen == [("POST", "/cards", {
+        "title": "Novo", "column_id": 1, "lane_id": 20, "priority": 2, "type_id": 2,
+        "links_to_existing_cards_to_add_or_update": [{"linked_card_id": 8, "link_type": "parent"}],
+        "description": "<p>a &lt; b</p><p>fim</p>"})]
+    assert card["card_id"] == 50 and card["priority"] == 3
+    with pytest.raises(ValueError):
+        call(recorder(seen), lambda c: c.create_card("  ", 1, 20))
+
+
+def test_comentario_e_subtarefa():
+    seen = []
+    comment = call(
+        recorder(seen, httpx.Response(200, json={"data": {"comment_id": 3, "type": "plain", "text": "usa List<String>"}})),
+        lambda c: c.add_comment(9, " usa List<String> "))
+    assert comment["comment_id"] == 3 and comment["text"] == "usa List<String>"
+    subtask = call(
+        recorder(seen, httpx.Response(200, json={"data": {"subtask_id": 4, "description": "<p>Testar &lt;b&gt;</p>"}})),
+        lambda c: c.add_subtask(9, "Testar <b>"))
+    assert subtask == {"subtask_id": 4, "description": "Testar <b>", "finished": False}
+    call(recorder(seen), lambda c: c.finish_subtask(9, 4, True))
+    assert seen == [
+        ("POST", "/cards/9/comments", {"text": "usa List<String>"}),
+        ("POST", "/cards/9/subtasks", {"description": "<p>Testar &lt;b&gt;</p>"}),
+        ("PATCH", "/cards/9/subtasks/4", {"is_finished": 1}),
+    ]
+
+
+def test_bloquear_e_desbloquear():
+    seen = []
+    call(recorder(seen), lambda c: c.block_card(9, " Falta acesso "))
+    call(recorder(seen), lambda c: c.block_card(9, "Fornecedor", 7))
+    call(recorder(seen), lambda c: c.unblock_card(9))
+    assert seen == [
+        ("PUT", "/cards/9/blockReason", {"comment": "Falta acesso"}),
+        ("PUT", "/cards/9/blockReason", {"comment": "Fornecedor", "reason_id": 7}),
+        ("DELETE", "/cards/9/blockReason", None),
+    ]
+    with pytest.raises(ValueError):
+        call(recorder(seen), lambda c: c.block_card(9, " "))
+
+
+def test_motivos_de_bloqueio_do_quadro():
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("/boards/3/blockReasons"):
+            return httpx.Response(200, json={"data": [{"reason_id": 7}]})
+        assert request.url.params["reason_ids"] == "7"
+        return httpx.Response(200, json={"data": [{"reason_id": 7, "label": "Esperando terceiros"}]})
+    assert call(handler, lambda c: c.block_reasons(3)) == [{"reason_id": 7, "label": "Esperando terceiros"}]
+    assert call(lambda r: httpx.Response(403, json={}), lambda c: c.block_reasons(3)) == []
+
+
+@pytest.mark.parametrize("fn", [
+    lambda c: c.add_comment(9, "oi"),
+    lambda c: c.create_card("Novo", 1, 20),
+    lambda c: c.create_logged_times([{"card_id": 9, "date": "2026-01-05", "minutes": 30}], 1),
+])
+def test_criacao_nao_e_repetida_apos_erro_do_servidor(fn):
+    """Um 503 pode chegar depois de gravar: repetir duplicaria horas, cards ou comentários."""
+    seen = []
+    with pytest.raises(BusinessmapError):
+        call(recorder(seen, httpx.Response(503, json={})), fn)
+    assert len(seen) == 1
+
+
+def test_regras_de_chegada_e_de_saida():
+    seen = []
+    condition = {"field_type": "plain", "field_name": "tags", "operator": "are_present", "values": []}
+    response = httpx.Response(200, json={"data": [{"rule_id": 1, "name": "Entrada", "is_enabled": 1, "workflow_id": 7, "conditions": [condition]}]})
+    rules = call(recorder(seen, response), lambda c: c.movement_rules(3, "arrival"))
+    assert seen[0][1] == "/boards/3/arrivalRules"
+    assert rules[0]["conditions"] == [condition] and rules[0]["column_id"] is None
+    assert call(lambda r: httpx.Response(403, json={}), lambda c: c.movement_rules(3, "departure")) == []

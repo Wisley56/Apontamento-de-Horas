@@ -149,6 +149,7 @@ def build_board(structure: dict, cards: List[dict], truncated: bool = False) -> 
         "limit_by_size": structure.get("limit_type") == LIMIT_BY_SIZE,
         # Ao passar do limite: 0 livre, 1 só com motivo, 2 proibido.
         "exceeding_policy": structure.get("allow_exceeding") or 0,
+        "allows_generic_block": structure.get("allow_generic_blocker", 1) != 0,
         "workflows": build_workflows(structure),
         "cards": sorted((build_card(c) for c in cards), key=lambda c: c["position"]),
         "truncated": truncated,

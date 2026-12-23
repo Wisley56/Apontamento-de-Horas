@@ -19,6 +19,11 @@ Referência: docs/businessmap-openapi.json (Businessmap API v2). Pontos confirma
 - GET /cards/{card_id}, /cards/{card_id}/comments → detalhes e comentários de um card
 - GET /boards/{board_id}/currentStructure → fluxos, raias, colunas e limites (ver kanban_board.py)
 - GET /users, /cardTypes, /workspaces     → nomes usados no Kanban
+- POST /cards, PATCH /cards/{card_id}     → criar, mover e editar card
+- POST /cards/{card_id}/comments {text}, POST e PATCH /cards/{card_id}/subtasks
+- PUT/DELETE /cards/{card_id}/blockReason {comment, reason_id?} (sem reason_id = bloqueio genérico)
+- GET /boards/{board_id}/arrivalRules e /departureRules → condições para um card entrar ou sair
+- GET /boards/{board_id}/blockReasons, /blockReasons?reason_ids= → motivos de bloqueio do quadro
 - GET /boards/{board_id}/loggedTimeCategories → data[] (category_id)
 - GET /loggedTimeCategories?category_ids=  → data[] (category_id, label, is_enabled)
 - GET /loggedTime?user_ids=&from_date=&to_date=&include_logged_time_for_subtasks=1
@@ -41,7 +46,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
-from services.kanban_board import build_board
+from services.kanban_board import build_board, build_card
 
 DEFAULT_BASE_URL = "https://lugardegente.businessmap.io/api/v2"
 MAX_MINUTES_PER_ENTRY = 24 * 60
@@ -53,6 +58,7 @@ SEARCH_LIMIT = 30
 MIN_SEARCH_CHARS = 2
 KANBAN_PAGE_SIZE = 1000
 KANBAN_MAX_PAGES = 3
+CARD_CHANGE_FIELDS = ("owner_user_id", "priority", "deadline", "co_owner_ids_to_add", "co_owner_ids_to_remove")
 
 ERROR_MESSAGES = {
     400: "Requisição inválida para o Businessmap.",
@@ -103,6 +109,53 @@ def plain_lines(value: Any) -> str:
         return ""
     lines = (plain_text(line) for line in _BLOCK_RE.sub("\n", str(value)).splitlines())
     return "\n".join(line for line in lines if line)
+
+
+def _html(text: Optional[str]) -> str:
+    """Texto digitado no app → HTML, o formato de descrições e subtarefas no Businessmap."""
+    lines = html.escape((text or "").strip(), quote=False).splitlines()
+    return "".join(f"<p>{line}</p>" for line in lines if line.strip())
+
+
+def _required(text: Optional[str], message: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ValueError(message)
+    return text
+
+
+def _card_changes(changes: Dict[str, Any]) -> Dict[str, Any]:
+    """Campos editáveis do card no formato da API. O valor None limpa responsável e prazo."""
+    body = {k: v for k, v in changes.items() if k in CARD_CHANGE_FIELDS}
+    if body.get("priority", 3) not in (1, 2, 3, 4):
+        raise ValueError("Prioridade inválida.")
+    if body.get("deadline"):
+        try:
+            day = date_cls.fromisoformat(str(body["deadline"]))
+        except ValueError:
+            raise ValueError("Prazo inválido (use AAAA-MM-DD).")
+        # Fim do dia em UTC: continua no mesmo dia nos fusos do Brasil.
+        body["deadline"] = f"{day.isoformat()}T23:59:59+00:00"
+    return body
+
+
+def _comment(c: dict) -> dict:
+    # Comentário "plain" é texto puro: tratá-lo como HTML apagaria trechos como "List<String>".
+    text = str(c.get("text") or "").strip() if c.get("type") == "plain" else plain_lines(c.get("text"))
+    return {
+        "comment_id": c.get("comment_id"),
+        "text": text,
+        "created_at": c.get("created_at"),
+        "author": c.get("author") or c.get("sender") or {},
+    }
+
+
+def _subtask(s: dict) -> dict:
+    return {
+        "subtask_id": s.get("subtask_id"),
+        "description": plain_text(s.get("description")) or f"Subtarefa {s.get('subtask_id')}",
+        "finished": bool(s.get("finished_at")),
+    }
 
 
 def _unwrap_list(body: Any) -> Tuple[List[dict], Optional[dict]]:
@@ -705,9 +758,11 @@ class BusinessmapClient:
         lane_id: int,
         position: Optional[int] = None,
         exceeding_reason: Optional[str] = None,
+        changes: Optional[Dict[str, Any]] = None,
     ) -> dict:
         """
         Move um card de coluna, raia e/ou posição (0 é a primeira da célula).
+        `changes` altera campos na mesma gravação (ex.: soltar na raia de outra pessoa).
         Antes confere se ele ainda está onde o usuário o via, para não desfazer a
         movimentação de outra pessoa.
         """
@@ -715,7 +770,7 @@ class BusinessmapClient:
         current = (await self._request("GET", path)).get("data") or {}
         if (current.get("column_id"), current.get("lane_id")) != (from_column_id, from_lane_id):
             raise BusinessmapError(409, "Este card já mudou de lugar no Businessmap. O quadro foi atualizado.")
-        body: Dict[str, Any] = {"column_id": int(column_id), "lane_id": int(lane_id)}
+        body: Dict[str, Any] = {**_card_changes(changes or {}), "column_id": int(column_id), "lane_id": int(lane_id)}
         if position is not None:
             body["position"] = max(0, int(position))
         reason = (exceeding_reason or "").strip()
@@ -755,21 +810,97 @@ class BusinessmapClient:
             "description": plain_lines(card.get("description")),
             "url": f"{base.scheme}://{base.netloc.decode()}/ctrl_board/{card.get('board_id')}/cards/{int(card_id)}/details/",
             "subtasks": [
-                {
-                    "subtask_id": s.get("subtask_id"),
-                    "description": plain_text(s.get("description")) or f"Subtarefa {s.get('subtask_id')}",
-                    "finished": bool(s.get("finished_at")),
-                }
+                _subtask(s)
                 for s in (card.get("subtasks") or [])
                 if isinstance(s, dict)
             ],
             "comments": [
-                {
-                    "comment_id": c.get("comment_id"),
-                    "text": plain_lines(c.get("text")),
-                    "created_at": c.get("created_at"),
-                    "author": c.get("author") or c.get("sender") or {},
-                }
+                _comment(c)
                 for c in sorted(comments, key=lambda c: c.get("created_at") or "", reverse=True)
             ],
         }
+
+    async def create_card(
+        self,
+        title: str,
+        column_id: int,
+        lane_id: int,
+        description: Optional[str] = None,
+        type_id: Optional[int] = None,
+        parent_card_id: Optional[int] = None,
+        exceeding_reason: Optional[str] = None,
+        **changes: Any,
+    ) -> dict:
+        body: Dict[str, Any] = {
+            "title": _required(title, "Informe o título do card.")[:1000],
+            "column_id": int(column_id),
+            "lane_id": int(lane_id),
+            **{k: v for k, v in _card_changes(changes).items() if v not in (None, [])},
+        }
+        if _html(description):
+            body["description"] = _html(description)
+        if type_id:
+            body["type_id"] = int(type_id)
+        if parent_card_id:
+            # Vai junto na criação porque há quadros que só aceitam o card se ele já tiver um pai.
+            body["links_to_existing_cards_to_add_or_update"] = [
+                {"linked_card_id": int(parent_card_id), "link_type": "parent"}
+            ]
+        if (exceeding_reason or "").strip():
+            body["exceeding_reason"] = exceeding_reason.strip()[:1000]
+        created, _ = _unwrap_list(await self._request("POST", "/cards", json=body, creates=True))
+        if not created:
+            raise BusinessmapError(502, "O Businessmap não devolveu o card criado. Atualize o quadro para conferir.")
+        return build_card(created[0])
+
+    async def update_card(self, card_id: int, changes: Dict[str, Any]) -> dict:
+        body = _card_changes(changes)
+        if not body:
+            raise ValueError("Nada para alterar.")
+        await self._request("PATCH", f"/cards/{int(card_id)}", json=body)
+        return {"card_id": int(card_id)}
+
+    async def add_comment(self, card_id: int, text: str) -> dict:
+        text = _required(text, "Escreva o comentário.")
+        body = await self._request("POST", f"/cards/{int(card_id)}/comments", json={"text": text}, creates=True)
+        return _comment({"type": "plain", "text": text, **(body.get("data") or {})})
+
+    async def add_subtask(self, card_id: int, description: str) -> dict:
+        text = _required(description, "Descreva a subtarefa.")
+        body = await self._request(
+            "POST", f"/cards/{int(card_id)}/subtasks", json={"description": _html(text)}, creates=True
+        )
+        return _subtask({"description": text, **(body.get("data") or {})})
+
+    async def finish_subtask(self, card_id: int, subtask_id: int, finished: bool) -> dict:
+        path = f"/cards/{int(card_id)}/subtasks/{int(subtask_id)}"
+        await self._request("PATCH", path, json={"is_finished": int(finished)})
+        return {"subtask_id": int(subtask_id), "finished": finished}
+
+    async def block_reasons(self, board_id: int) -> List[dict]:
+        """Motivos de bloqueio disponíveis no quadro, além do bloqueio genérico."""
+        refs = await self._optional_list(f"/boards/{int(board_id)}/blockReasons", {})
+        ids = [r.get("reason_id") for r in refs if r.get("reason_id")]
+        if not ids:
+            return []
+        data = await self._optional_list(
+            "/blockReasons", {"reason_ids": _csv(ids), "is_enabled": 1, "fields": "reason_id,label"}
+        )
+        return [{"reason_id": r.get("reason_id"), "label": r.get("label")} for r in data]
+
+    async def movement_rules(self, board_id: int, kind: str) -> List[dict]:
+        """Regras de chegada ("arrival") ou de saída ("departure") do quadro."""
+        rules = await self._optional_list(f"/boards/{int(board_id)}/{kind}Rules", {})
+        keys = ("name", "is_enabled", "workflow_id", "lane_id", "column_id", "area_id", "conditions")
+        return [{k: r.get(k) for k in keys} for r in rules]
+
+    async def block_card(self, card_id: int, comment: str, reason_id: Optional[int] = None) -> dict:
+        body: Dict[str, Any] = {"comment": _required(comment, "Explique por que o card está bloqueado.")}
+        if reason_id:
+            body["reason_id"] = int(reason_id)
+        await self._request("PUT", f"/cards/{int(card_id)}/blockReason", json=body)
+        return {"card_id": int(card_id)}
+
+    async def unblock_card(self, card_id: int) -> dict:
+        await self._request("DELETE", f"/cards/{int(card_id)}/blockReason")
+        return {"card_id": int(card_id)}
