@@ -18,8 +18,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, bm = false, raw = false } = {}) {
-  const headers = {};
+export async function request(path, { method = "GET", body, bm = false, raw = false, headers: extra = {} } = {}) {
+  const headers = { ...extra };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (bm) {
     const key = getApiKey();
@@ -150,6 +150,41 @@ export const bm = {
       const data = await request(`/api/bm/boards/${boardId}/categories`, { bm: true });
       cardsCache.set(key, data.categories);
     }
+    return cardsCache.get(key);
+  },
+
+  /** Pessoas, tipos de card e áreas de trabalho: buscados uma vez por sessão. */
+  async kanbanDirectory() {
+    if (!cardsCache.has("kanban-directory")) cardsCache.set("kanban-directory", await request("/api/bm/kanban/directory", { bm: true }));
+    return cardsCache.get("kanban-directory");
+  },
+
+  /** scope: "mine" (quadros em que a pessoa está) ou "all" */
+  async kanbanOverview(scope) {
+    const user = await bm.ensureUser();
+    return request(`/api/bm/kanban/overview?${new URLSearchParams({ scope, user_id: user.user_id })}`, { bm: true });
+  },
+
+  kanbanBoard: (boardId) => request(`/api/bm/kanban/boards/${boardId}`, { bm: true }),
+  /** move: { from_column_id, from_lane_id, column_id, lane_id, position?, exceeding_reason?, changes? } */
+  moveCard: (cardId, move) => request(`/api/bm/kanban/cards/${cardId}/position`, { method: "PATCH", bm: true, body: move }),
+  kanbanCard: (cardId) => request(`/api/bm/kanban/cards/${cardId}`, { bm: true }),
+
+  createCard: (card) => request("/api/bm/kanban/cards", { method: "POST", bm: true, body: card }),
+  /** changes: { owner_user_id?, priority?, deadline?, co_owner_ids_to_add?, co_owner_ids_to_remove? }; nulo limpa responsável ou prazo */
+  updateCard: (cardId, changes) => request(`/api/bm/kanban/cards/${cardId}`, { method: "PATCH", bm: true, body: changes }),
+  addComment: (cardId, text) => request(`/api/bm/kanban/cards/${cardId}/comments`, { method: "POST", bm: true, body: { text } }),
+  addSubtask: (cardId, description) => request(`/api/bm/kanban/cards/${cardId}/subtasks`, { method: "POST", bm: true, body: { description } }),
+  finishSubtask: (cardId, subtaskId, finished) => request(`/api/bm/kanban/cards/${cardId}/subtasks/${subtaskId}`, { method: "PATCH", bm: true, body: { finished } }),
+  blockCard: (cardId, comment, reason_id) => request(`/api/bm/kanban/cards/${cardId}/block`, { method: "POST", bm: true, body: { comment, reason_id } }),
+  unblockCard: (cardId) => request(`/api/bm/kanban/cards/${cardId}/block`, { method: "DELETE", bm: true }),
+
+  /** kind: "arrival" (chegada) ou "departure" (saída) */
+  boardRules: async (boardId, kind) => (await request(`/api/bm/kanban/boards/${boardId}/rules/${kind}`, { bm: true })).rules,
+
+  async blockReasons(boardId) {
+    const key = `block:${boardId}`;
+    if (!cardsCache.has(key)) cardsCache.set(key, (await request(`/api/bm/kanban/boards/${boardId}/block-reasons`, { bm: true })).reasons);
     return cardsCache.get(key);
   },
 

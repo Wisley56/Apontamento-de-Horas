@@ -15,6 +15,10 @@ import { looksLikePontoReport, parsePontoReport } from "./ponto-report.js";
 import { extractPdfText } from "./pdf-text.js";
 import { reconcileLaunched } from "./launched-sync.js";
 import { initConference, showConference, resetConference } from "./conference.js";
+import { initGithubSettings, openGithubSettings } from "./github-settings.js";
+import { initKanban, showKanban, hideKanban, refreshKanban, refreshKanbanHours, refreshKanbanPulls, resetKanban } from "./kanban.js";
+import { initLogDialog } from "./log-dialog.js";
+import { initTimerBar } from "./timer-bar.js";
 import {
   esc, icon, $, $$, storage, toast, withLoading, openDialog, setupDialogs, confirmDialog,
   applyTheme, downloadBlob,
@@ -131,6 +135,14 @@ async function init() {
   bindSettings();
   bindProfile();
   initConference({ workedMinutes, onChanged: syncLaunched, needKey: openSettings });
+  initKanban({ needKey: openSettings, dailyMinutes: expectedMinutes });
+  initGithubSettings({ onChange: refreshKanbanPulls });
+  initLogDialog({ onLogged: () => { // Apontar e Conferir buscam de novo quando forem abertos
+    sync.at = 0;
+    resetConference();
+    refreshKanbanHours();
+  } });
+  initTimerBar({ onChange: refreshKanban });
   updateConnectionBadge();
   refreshBmUser();
   keepServerAwake();
@@ -206,17 +218,22 @@ function goTo(step, { silent = false } = {}) {
 function setView(view) {
   state.view = view;
   const conf = view === "conferencia";
+  const kanban = view === "kanban";
   $$(".view-tab").forEach((t) => {
     const on = t.dataset.view === view;
     t.classList.toggle("is-active", on);
     if (on) t.setAttribute("aria-current", "page");
     else t.removeAttribute("aria-current");
   });
-  $(".stepper").hidden = conf;
+  $(".stepper").hidden = conf || kanban;
   $("#view-conf").hidden = !conf;
-  if (conf) {
+  $("#view-kanban").hidden = !kanban;
+  document.body.classList.toggle("is-wide", kanban);
+  if (!kanban) hideKanban();
+  if (conf || kanban) {
     [1, 2, 3].forEach((n) => ($(`#step-${n}`).hidden = true));
-    showConference();
+    if (conf) showConference();
+    else showKanban();
   } else {
     goTo(state.step, { silent: true });
   }
@@ -982,6 +999,7 @@ function openSettings() {
   $("#pref-journey").value = settings.journey;
   $("#pref-theme").value = settings.theme;
   renderConnStatus();
+  openGithubSettings();
   openDialog($("#settings-dialog"));
 }
 
@@ -1077,12 +1095,14 @@ function bindSettings() {
     if (!key) return renderConnStatus("Cole a API Key antes de salvar.", "error");
     clearApiKey();
     resetConference();
+    resetKanban();
     setApiKey(key);
     renderConnStatus("Testando conexão…", "info");
     try {
       await bm.me();
       renderConnStatus();
       if (state.view === "conferencia") showConference();
+      if (state.view === "kanban") showKanban();
       toast("Conexão com o Businessmap funcionando.", "success");
     } catch (e) {
       renderConnStatus(e.message, "error");
@@ -1093,9 +1113,11 @@ function bindSettings() {
   $("#api-key-remove").addEventListener("click", () => {
     clearApiKey();
     resetConference();
+    resetKanban();
     $("#api-key").value = "";
     renderConnStatus();
     updateConnectionBadge();
+    if (state.view === "kanban") showKanban();
     toast("Chave removida deste navegador.", "info");
   });
 

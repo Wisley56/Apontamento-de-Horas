@@ -9,7 +9,7 @@
  */
 
 import { bm, getApiKey } from "./api.js";
-import { minutesToHHMM, minutesToDecimal, parseDuration, isoToBr, WEEKDAYS_SHORT, weekdayIndex, toISODateLocal } from "./hours.js";
+import { minutesToHHMM, minutesToDecimal, parseWorkedTime, isoToBr, WEEKDAYS_SHORT, weekdayIndex, toISODateLocal } from "./hours.js";
 import { esc, icon, $, $$, toast, openDialog, closeDialog, confirmDialog, normalizeLabel } from "./ui.js";
 
 const C = {
@@ -343,22 +343,8 @@ async function openEditor(entry) {
   }
 }
 
-/** "1:30" | "01:30" | "1h30" | "1h" | "45m" | "1,5" | "2" (horas) → minutos; inválido → null. */
-export function parseEditTime(value) {
-  const s = String(value || "").trim().toLowerCase().replace(/\s+/g, "");
-  if (!s) return null;
-  if (s.includes(":")) return parseDuration(s);
-  let m = s.match(/^(\d{1,2})h(?:(\d{1,2})m?)?$/);
-  if (m) return Number(m[2] || 0) > 59 ? null : Number(m[1]) * 60 + Number(m[2] || 0);
-  m = s.match(/^(\d{1,4})m(in)?$/);
-  if (m) return Number(m[1]);
-  m = s.match(/^\d{1,2}(?:[.,]\d{1,4})?$/);
-  if (m) return Math.round(Number(s.replace(",", ".")) * 60);
-  return null;
-}
-
 function formValues() {
-  const minutes = parseEditTime($("#entry-time").value);
+  const minutes = parseWorkedTime($("#entry-time").value);
   return {
     minutes,
     date: $("#entry-date").value,

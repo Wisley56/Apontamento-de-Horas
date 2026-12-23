@@ -1493,6 +1493,15 @@ details.alert { display: block; }
   transition: opacity 0.2s, transform 0.2s;
 }
 .toast.is-visible { opacity: 1; transform: none; }
+.timer-bar { border-top: 1px solid var(--border); background: var(--accent-soft); }
+.timer-bar.is-paused { background: var(--surface-3); }
+.timer-inner { display: flex; align-items: center; gap: 10px; padding: 4px var(--gutter); }
+.timer-inner > .icon { flex: none; }
+.timer-time { font-variant-numeric: tabular-nums; }
+.timer-card { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timer-inner .btn, .timer-inner .btn-icon { flex: none; }
+.toast.has-action { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
+.toast button { flex: none; min-height: 32px; margin-left: auto; padding: 0 6px; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; }
 .toast-success { background: var(--ok); color: #fff; }
 .toast-error { background: var(--danger); color: #fff; }
 .toast-warn { background: var(--warn); color: #fff; }

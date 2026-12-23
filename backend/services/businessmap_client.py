@@ -16,6 +16,14 @@ Referência: docs/businessmap-openapi.json (Businessmap API v2). Pontos confirma
        co-donos vêm via expand=co_owner_ids e a busca é feita no frontend.
 - POST /openSearch/cards {query DSL}      → hits.hits[]._source (busca por título em todos os quadros)
 - GET /cards/{card_id}/subtasks           → data[] (subtask_id, description, owner_user_id, finished_at)
+- GET /cards/{card_id}, /cards/{card_id}/comments → detalhes e comentários de um card
+- GET /boards/{board_id}/currentStructure → fluxos, raias, colunas e limites (ver kanban_board.py)
+- GET /users, /cardTypes, /workspaces     → nomes usados no Kanban
+- POST /cards, PATCH /cards/{card_id}     → criar, mover e editar card
+- POST /cards/{card_id}/comments {text}, POST e PATCH /cards/{card_id}/subtasks
+- PUT/DELETE /cards/{card_id}/blockReason {comment, reason_id?} (sem reason_id = bloqueio genérico)
+- GET /boards/{board_id}/arrivalRules e /departureRules → condições para um card entrar ou sair
+- GET /boards/{board_id}/blockReasons, /blockReasons?reason_ids= → motivos de bloqueio do quadro
 - GET /boards/{board_id}/loggedTimeCategories → data[] (category_id)
 - GET /loggedTimeCategories?category_ids=  → data[] (category_id, label, is_enabled)
 - GET /loggedTime?user_ids=&from_date=&to_date=&include_logged_time_for_subtasks=1
@@ -38,6 +46,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
+from services.kanban_board import build_board, build_card
+from .kanban_overview import build_overview, is_kanban
+
 DEFAULT_BASE_URL = "https://lugardegente.businessmap.io/api/v2"
 MAX_MINUTES_PER_ENTRY = 24 * 60
 MAX_ENTRIES_PER_BATCH = 500
@@ -46,6 +57,12 @@ MAX_PAGES = 10
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
 SEARCH_LIMIT = 30
 MIN_SEARCH_CHARS = 2
+KANBAN_PAGE_SIZE = 1000
+KANBAN_MAX_PAGES = 3
+# Seções lidas no resumo dos times: primeiro o que está em jogo, depois Backlog e Concluído.
+OVERVIEW_SECTIONS = ((2, 3), (1, 4))
+OVERVIEW_MAX_PAGES = 4  # por grupo de seções; a API permite 30 consultas por minuto
+CARD_CHANGE_FIELDS = ("owner_user_id", "priority", "deadline", "co_owner_ids_to_add", "co_owner_ids_to_remove")
 
 ERROR_MESSAGES = {
     400: "Requisição inválida para o Businessmap.",
@@ -88,6 +105,61 @@ def plain_text(value: Any) -> str:
     text = _BLOCK_RE.sub(" ", str(value))
     text = html.unescape(_TAG_RE.sub("", text))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def plain_lines(value: Any) -> str:
+    """Como plain_text, mas mantém a separação em linhas (descrições e comentários longos)."""
+    if not value:
+        return ""
+    lines = (plain_text(line) for line in _BLOCK_RE.sub("\n", str(value)).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def _html(text: Optional[str]) -> str:
+    """Texto digitado no app → HTML, o formato de descrições e subtarefas no Businessmap."""
+    lines = html.escape((text or "").strip(), quote=False).splitlines()
+    return "".join(f"<p>{line}</p>" for line in lines if line.strip())
+
+
+def _required(text: Optional[str], message: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ValueError(message)
+    return text
+
+
+def _card_changes(changes: Dict[str, Any]) -> Dict[str, Any]:
+    """Campos editáveis do card no formato da API. O valor None limpa responsável e prazo."""
+    body = {k: v for k, v in changes.items() if k in CARD_CHANGE_FIELDS}
+    if body.get("priority", 3) not in (1, 2, 3, 4):
+        raise ValueError("Prioridade inválida.")
+    if body.get("deadline"):
+        try:
+            day = date_cls.fromisoformat(str(body["deadline"]))
+        except ValueError:
+            raise ValueError("Prazo inválido (use AAAA-MM-DD).")
+        # Fim do dia em UTC: continua no mesmo dia nos fusos do Brasil.
+        body["deadline"] = f"{day.isoformat()}T23:59:59+00:00"
+    return body
+
+
+def _comment(c: dict) -> dict:
+    # Comentário "plain" é texto puro: tratá-lo como HTML apagaria trechos como "List<String>".
+    text = str(c.get("text") or "").strip() if c.get("type") == "plain" else plain_lines(c.get("text"))
+    return {
+        "comment_id": c.get("comment_id"),
+        "text": text,
+        "created_at": c.get("created_at"),
+        "author": c.get("author") or c.get("sender") or {},
+    }
+
+
+def _subtask(s: dict) -> dict:
+    return {
+        "subtask_id": s.get("subtask_id"),
+        "description": plain_text(s.get("description")) or f"Subtarefa {s.get('subtask_id')}",
+        "finished": bool(s.get("finished_at")),
+    }
 
 
 def _unwrap_list(body: Any) -> Tuple[List[dict], Optional[dict]]:
@@ -186,7 +258,13 @@ class BusinessmapClient:
 
     # ---------- infraestrutura ----------
 
-    async def _request(self, method: str, path: str, params: Optional[dict] = None, json: Any = None) -> Any:
+    async def _request(
+        self, method: str, path: str, params: Optional[dict] = None, json: Any = None, creates: bool = False
+    ) -> Any:
+        """
+        `creates`: a chamada cria algo. Num 502/503/504 não dá para saber se foi gravado,
+        então ela não é repetida, para não duplicar. O 429 é recusado antes de gravar.
+        """
         attempt = 0
         while True:
             try:
@@ -205,7 +283,7 @@ class BusinessmapClient:
                     raise BusinessmapError(502, "Resposta inesperada do Businessmap.")
 
             error = self._parse_error(response)
-            retryable = response.status_code in (429, 502, 503, 504)
+            retryable = response.status_code == 429 or (not creates and response.status_code in (502, 503, 504))
             if retryable and attempt < self._max_retries:
                 wait = self._retry_wait(response, error, attempt)
                 if wait is not None:
@@ -612,7 +690,7 @@ class BusinessmapClient:
         Se a exclusão falhar, o novo já existe e o antigo continua — o chamador é avisado.
         """
         entry = build_logged_time_entry(item, user_id)
-        resp = await self._request("POST", "/loggedTime", json=entry)
+        resp = await self._request("POST", "/loggedTime", json=entry, creates=True)
         created = resp.get("data") or {}
         new_entry = {
             "logged_time_id": created.get("logged_time_id"),
@@ -638,7 +716,7 @@ class BusinessmapClient:
                 entries.append(build_logged_time_entry(item, user_id))
             except ValueError as e:
                 raise ValueError(f"Lançamento {idx}: {e}")
-        body = await self._request("POST", "/loggedTime/createMany", json={"logged_times": entries})
+        body = await self._request("POST", "/loggedTime/createMany", json={"logged_times": entries}, creates=True)
         created, _ = _unwrap_list(body)
         return [
             {
@@ -650,3 +728,213 @@ class BusinessmapClient:
             }
             for e in created
         ]
+
+    # ---------- Kanban ----------
+
+    async def kanban(self, board_id: int) -> dict:
+        """Estrutura do quadro e seus cards ativos: duas consultas na maioria dos quadros."""
+        body = await self._request("GET", f"/boards/{int(board_id)}/currentStructure")
+        structure = body.get("data") or {}
+        params = {
+            "board_ids": _csv([int(board_id)]),
+            "state": "active",
+            "fields": "card_id,custom_id,title,owner_user_id,type_id,size,priority,deadline,workflow_id,"
+                      "column_id,lane_id,position,in_current_position_since,is_blocked,block_reason,"
+                      "finished_subtask_count,unfinished_subtask_count,comment_count",
+            "expand": "co_owner_ids,checked_column_checklist_items",
+            "per_page": KANBAN_PAGE_SIZE,
+        }
+        cards, truncated = await self._kanban_cards(params, KANBAN_MAX_PAGES)
+        return build_board(structure, cards, truncated)
+
+    async def _kanban_cards(self, params: dict, max_pages: int) -> Tuple[List[dict], bool]:
+        """Cards até o limite de páginas, e se ficou algum de fora."""
+        cards: List[dict] = []
+        all_pages = page = 1
+        while page <= min(all_pages, max_pages):
+            data, pagination = _unwrap_list(await self._request("GET", "/cards", params={**params, "page": page}))
+            cards.extend(data)
+            all_pages = int((pagination or {}).get("all_pages") or 1)
+            page += 1
+        return cards, all_pages > max_pages
+
+    async def kanban_overview(self, user_id: int, only_mine: bool = True) -> dict:
+        """Times (os do usuário ou todos) e seus cards ativos, sem abrir quadro por quadro."""
+        query = {"is_archived": 0, "fields": "board_id,workspace_id,name,type", "expand": "structure"}
+        boards, _ = _unwrap_list(await self._request("GET", "/boards", params={**query, **({"if_assigned": 1} if only_mine else {})}))
+        boards = [b for b in boards if is_kanban(b)]
+        if not boards:
+            return build_overview([], [])
+        params: Dict[str, Any] = {
+            "state": "active",
+            "fields": "card_id,custom_id,title,board_id,column_id,section,owner_user_id,size,priority,deadline,"
+                      "in_current_position_since,is_blocked,block_reason",
+            "expand": "co_owner_ids",
+            "per_page": KANBAN_PAGE_SIZE,
+        }
+        scope = {"board_ids": _csv([b["board_id"] for b in boards])} if only_mine else {}
+        cards: List[dict] = []
+        truncated = False
+        for sections in OVERVIEW_SECTIONS:
+            found, cut = await self._kanban_cards({**params, **scope, "sections": _csv(sections)}, OVERVIEW_MAX_PAGES)
+            cards.extend(found)
+            truncated = truncated or cut
+        if truncated:  # os cards do próprio usuário nunca podem faltar
+            cards.extend((await self._kanban_cards({**params, **scope, "owner_user_ids": _csv([int(user_id)])}, 1))[0])
+        return build_overview(boards, cards, truncated)
+
+    async def move_card(
+        self,
+        card_id: int,
+        from_column_id: int,
+        from_lane_id: int,
+        column_id: int,
+        lane_id: int,
+        position: Optional[int] = None,
+        exceeding_reason: Optional[str] = None,
+        changes: Optional[Dict[str, Any]] = None,
+    ) -> dict:
+        """
+        Move um card de coluna, raia e/ou posição (0 é a primeira da célula).
+        `changes` altera campos na mesma gravação (ex.: soltar na raia de outra pessoa).
+        Antes confere se ele ainda está onde o usuário o via, para não desfazer a
+        movimentação de outra pessoa.
+        """
+        path = f"/cards/{int(card_id)}"
+        current = (await self._request("GET", path)).get("data") or {}
+        if (current.get("column_id"), current.get("lane_id")) != (from_column_id, from_lane_id):
+            raise BusinessmapError(409, "Este card já mudou de lugar no Businessmap. O quadro foi atualizado.")
+        body: Dict[str, Any] = {**_card_changes(changes or {}), "column_id": int(column_id), "lane_id": int(lane_id)}
+        if position is not None:
+            body["position"] = max(0, int(position))
+        reason = (exceeding_reason or "").strip()
+        if reason:
+            body["exceeding_reason"] = reason[:1000]
+        await self._request("PATCH", path, json=body)
+        return {"card_id": int(card_id), "column_id": int(column_id), "lane_id": int(lane_id)}
+
+    async def _optional_list(self, path: str, params: dict) -> List[dict]:
+        """Lista de apoio: sem permissão para vê-la, o quadro continua funcionando sem os nomes."""
+        try:
+            data, _ = _unwrap_list(await self._request("GET", path, params=params))
+            return data
+        except BusinessmapError as e:
+            if e.status in (403, 404):
+                return []
+            raise
+
+    async def kanban_directory(self) -> dict:
+        """Nomes de pessoas, tipos de card e áreas de trabalho, comuns a todos os quadros."""
+        users = await self._optional_list("/users", {"fields": "user_id,username,realname"})
+        types = await self._optional_list("/cardTypes", {"fields": "type_id,name"})
+        workspaces = await self._optional_list("/workspaces", {"fields": "workspace_id,name"})
+        return {
+            "users": [{"user_id": u.get("user_id"), "name": u.get("realname") or u.get("username")} for u in users],
+            "types": [{"type_id": t.get("type_id"), "name": t.get("name")} for t in types],
+            "workspaces": [{"workspace_id": w.get("workspace_id"), "name": w.get("name")} for w in workspaces],
+        }
+
+    async def kanban_card(self, card_id: int) -> dict:
+        """Descrição, subtarefas e comentários de um card, em texto simples."""
+        card = (await self._request("GET", f"/cards/{int(card_id)}")).get("data") or {}
+        comments, _ = _unwrap_list(await self._request("GET", f"/cards/{int(card_id)}/comments"))
+        base = self._client.base_url
+        return {
+            "card_id": card.get("card_id", card_id),
+            "description": plain_lines(card.get("description")),
+            "url": f"{base.scheme}://{base.netloc.decode()}/ctrl_board/{card.get('board_id')}/cards/{int(card_id)}/details/",
+            "subtasks": [
+                _subtask(s)
+                for s in (card.get("subtasks") or [])
+                if isinstance(s, dict)
+            ],
+            "comments": [
+                _comment(c)
+                for c in sorted(comments, key=lambda c: c.get("created_at") or "", reverse=True)
+            ],
+        }
+
+    async def create_card(
+        self,
+        title: str,
+        column_id: int,
+        lane_id: int,
+        description: Optional[str] = None,
+        type_id: Optional[int] = None,
+        parent_card_id: Optional[int] = None,
+        exceeding_reason: Optional[str] = None,
+        **changes: Any,
+    ) -> dict:
+        body: Dict[str, Any] = {
+            "title": _required(title, "Informe o título do card.")[:1000],
+            "column_id": int(column_id),
+            "lane_id": int(lane_id),
+            **{k: v for k, v in _card_changes(changes).items() if v not in (None, [])},
+        }
+        if _html(description):
+            body["description"] = _html(description)
+        if type_id:
+            body["type_id"] = int(type_id)
+        if parent_card_id:
+            # Vai junto na criação porque há quadros que só aceitam o card se ele já tiver um pai.
+            body["links_to_existing_cards_to_add_or_update"] = [
+                {"linked_card_id": int(parent_card_id), "link_type": "parent"}
+            ]
+        if (exceeding_reason or "").strip():
+            body["exceeding_reason"] = exceeding_reason.strip()[:1000]
+        created, _ = _unwrap_list(await self._request("POST", "/cards", json=body, creates=True))
+        if not created:
+            raise BusinessmapError(502, "O Businessmap não devolveu o card criado. Atualize o quadro para conferir.")
+        return build_card(created[0])
+
+    async def update_card(self, card_id: int, changes: Dict[str, Any]) -> dict:
+        body = _card_changes(changes)
+        if not body:
+            raise ValueError("Nada para alterar.")
+        await self._request("PATCH", f"/cards/{int(card_id)}", json=body)
+        return {"card_id": int(card_id)}
+
+    async def add_comment(self, card_id: int, text: str) -> dict:
+        text = _required(text, "Escreva o comentário.")
+        body = await self._request("POST", f"/cards/{int(card_id)}/comments", json={"text": text}, creates=True)
+        return _comment({"type": "plain", "text": text, **(body.get("data") or {})})
+
+    async def add_subtask(self, card_id: int, description: str) -> dict:
+        text = _required(description, "Descreva a subtarefa.")
+        body = await self._request(
+            "POST", f"/cards/{int(card_id)}/subtasks", json={"description": _html(text)}, creates=True
+        )
+        return _subtask({"description": text, **(body.get("data") or {})})
+
+    async def finish_subtask(self, card_id: int, subtask_id: int, finished: bool) -> dict:
+        path = f"/cards/{int(card_id)}/subtasks/{int(subtask_id)}"
+        await self._request("PATCH", path, json={"is_finished": int(finished)})
+        return {"subtask_id": int(subtask_id), "finished": finished}
+
+    async def block_reasons(self, board_id: int) -> List[dict]:
+        """Motivos de bloqueio disponíveis no quadro, além do bloqueio genérico."""
+        refs = await self._optional_list(f"/boards/{int(board_id)}/blockReasons", {})
+        ids = [r.get("reason_id") for r in refs if r.get("reason_id")]
+        if not ids:
+            return []
+        data = await self._optional_list(
+            "/blockReasons", {"reason_ids": _csv(ids), "is_enabled": 1, "fields": "reason_id,label"}
+        )
+        return [{"reason_id": r.get("reason_id"), "label": r.get("label")} for r in data]
+
+    async def movement_rules(self, board_id: int, kind: str) -> List[dict]:
+        """Regras de chegada ("arrival") ou de saída ("departure") do quadro."""
+        rules = await self._optional_list(f"/boards/{int(board_id)}/{kind}Rules", {})
+        keys = ("name", "is_enabled", "workflow_id", "lane_id", "column_id", "area_id", "conditions")
+        return [{k: r.get(k) for k in keys} for r in rules]
+
+    async def block_card(self, card_id: int, comment: str, reason_id: Optional[int] = None) -> dict:
+        body: Dict[str, Any] = {"comment": _required(comment, "Explique por que o card está bloqueado.")}
+        if reason_id:
+            body["reason_id"] = int(reason_id)
+        await self._request("PUT", f"/cards/{int(card_id)}/blockReason", json=body)
+        return {"card_id": int(card_id)}
+
+    async def unblock_card(self, card_id: int) -> dict:
+        await self._request("DELETE", f"/cards/{int(card_id)}/blockReason")
+        return {"card_id": int(card_id)}

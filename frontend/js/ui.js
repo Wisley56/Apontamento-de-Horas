@@ -44,13 +44,24 @@ export const storage = {
 // ---------- toast ----------
 
 let toastTimer;
-export function toast(message, type = "info", ms = 3500) {
+/** @param {{ label: string, onClick: () => void }} [action] botão opcional (ex.: Desfazer) */
+export function toast(message, type = "info", ms = 3500, action = null) {
   const el = $("#toast");
   if (!el) return;
   el.textContent = message;
-  el.className = `toast toast-${type} is-visible`;
+  el.className = `toast toast-${type} is-visible${action ? " has-action" : ""}`;
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      el.classList.remove("is-visible", "has-action");
+      action.onClick();
+    });
+    el.append(button);
+  }
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("is-visible"), ms);
+  toastTimer = setTimeout(() => el.classList.remove("is-visible", "has-action"), ms);
 }
 
 // ---------- carregamento ----------

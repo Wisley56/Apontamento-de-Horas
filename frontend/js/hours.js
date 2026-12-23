@@ -40,6 +40,20 @@ export function parseDuration(value) {
   return m[1] ? -total : total;
 }
 
+/** "1:30" | "01:30" | "1h30" | "1h" | "45m" | "1,5" | "2" (horas) → minutos; inválido → null. */
+export function parseWorkedTime(value) {
+  const s = String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!s) return null;
+  if (s.includes(":")) return parseDuration(s);
+  let m = s.match(/^(\d{1,2})h(?:(\d{1,2})m?)?$/);
+  if (m) return Number(m[2] || 0) > 59 ? null : Number(m[1]) * 60 + Number(m[2] || 0);
+  m = s.match(/^(\d{1,4})m(in)?$/);
+  if (m) return Number(m[1]);
+  m = s.match(/^\d{1,2}(?:[.,]\d{1,4})?$/);
+  if (m) return Math.round(Number(s.replace(",", ".")) * 60);
+  return null;
+}
+
 /** minutos → "HH:MM" (com sinal quando negativo). Nunca gera ":60". */
 export function minutesToHHMM(minutes) {
   const total = Math.round(Number(minutes) || 0);

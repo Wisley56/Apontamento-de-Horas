@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./css/style.css" />
+    <link rel="stylesheet" href="./css/kanban.css" />
     <script>
       // Aplica o tema salvo antes da renderização para evitar "piscar".
       try {
@@ -65,6 +66,7 @@
         <nav class="view-tabs" aria-label="Seções">
           <button type="button" class="view-tab is-active" data-view="apontar" aria-current="page">Apontar</button>
           <button type="button" class="view-tab" data-view="conferencia">Conferir</button>
+          <button type="button" class="view-tab" data-view="kanban">Kanban</button>
         </nav>
         <div class="topbar-actions">
           <button type="button" class="btn-icon" id="theme-toggle" aria-label="Alternar tema claro/escuro" title="Alternar tema">
@@ -81,6 +83,7 @@
           </button>
         </div>
       </div>
+      <div class="timer-bar" id="timer-bar" hidden></div>
     </header>
 
     <nav class="stepper" aria-label="Etapas">
@@ -273,6 +276,49 @@
         <div class="summary" id="conf-summary"></div>
         <div id="conf-list" class="conf-list" aria-live="polite"></div>
       </section>
+
+      <!-- Kanban -->
+      <section id="view-kanban" aria-label="Kanban" hidden>
+        <div class="segmented kb-modes" role="group" aria-label="Visão do Kanban">
+          <button type="button" data-kb-mode="board">Quadro</button>
+          <button type="button" data-kb-mode="focus">Meu foco</button>
+          <button type="button" data-kb-mode="teams">Todos os times</button>
+        </div>
+        <div id="kb-board-view">
+          <div class="kb-top">
+            <button type="button" class="kb-team-btn" id="kb-team" data-kb-act="teams" aria-expanded="false" aria-controls="kb-teams" disabled>
+              <h1 id="kb-team-name">Escolha um time</h1>
+              <svg class="icon"><use href="#i-chevron-down"></use></svg>
+            </button>
+            <span class="muted small" id="kb-updated" aria-live="polite"></span>
+            <button type="button" class="btn-icon" id="kb-refresh" data-kb-act="refresh" aria-label="Atualizar quadro" title="Atualizar quadro"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+            <button type="button" class="btn btn-primary btn-sm" id="kb-new" data-kb-act="new" title="Novo card (tecla C)" hidden><svg class="icon"><use href="#i-plus"></use></svg> Novo card</button>
+            <div class="kb-teams" id="kb-teams" hidden>
+              <input type="search" id="kb-team-q" placeholder="Buscar time" aria-label="Buscar time" />
+              <div id="kb-team-list"></div>
+            </div>
+          </div>
+          <div class="kb-filters" id="kb-filters" hidden>
+            <div class="search">
+              <svg class="icon"><use href="#i-search"></use></svg>
+              <input type="search" id="kb-q" placeholder="Buscar card ou número" aria-label="Buscar card ou número" />
+            </div>
+            <div class="kb-people" id="kb-people" role="group" aria-label="Filtrar por pessoa"></div>
+            <select id="kb-person" aria-label="Pessoa"></select>
+            <button type="button" class="chip" data-kb-act="mine">Só meus</button>
+            <button type="button" class="chip" data-kb-act="blocked">Bloqueados</button>
+            <button type="button" class="chip" data-kb-act="stale" title="Em andamento e há 5 dias ou mais na mesma posição">Parados</button>
+            <select id="kb-type" aria-label="Tipo de card"></select>
+            <button type="button" class="btn btn-ghost btn-sm" data-kb-act="clear" hidden>Limpar filtros</button>
+            <select id="kb-group" aria-label="Agrupar em raias"></select>
+            <select id="kb-workflow" aria-label="Fluxo do quadro"></select>
+          </div>
+          <div class="kb-notice" id="kb-notice" aria-live="polite"></div>
+          <div class="kb-board" id="kb-board"></div>
+          <aside class="kb-details" id="kb-details" aria-labelledby="kb-details-title" hidden></aside>
+        </div>
+        <div id="kb-overview" hidden></div>
+      </section>
     </main>
 
     <footer class="footer container">
@@ -301,6 +347,25 @@
           <div class="row-actions">
             <button type="button" class="btn btn-primary" id="api-key-save">Salvar e testar</button>
             <button type="button" class="btn btn-ghost btn-danger-text" id="api-key-remove">Remover chave</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Pull requests do GitHub <span class="muted small">(opcional)</span></h3>
+          <div class="field">
+            <label for="gh-token">Token do GitHub</label>
+            <input type="password" id="gh-token" autocomplete="off" spellcheck="false" placeholder="Cole seu token" />
+            <p class="hint">No GitHub: <strong>Settings</strong> → <strong>Developer settings</strong> → <strong>Personal access tokens</strong>. Basta leitura de <strong>Pull requests</strong> (e de <strong>Contents</strong> e <strong>Commit statuses</strong>, para o CI). O token fica salvo só neste navegador.</p>
+          </div>
+          <div class="field">
+            <label for="gh-scope">Organização ou repositórios</label>
+            <input type="text" id="gh-scope" autocomplete="off" spellcheck="false" placeholder="minha-org, outra-org/repositorio" />
+            <p class="hint">Um PR aparece no card quando tem o número dele na branch ou no título, ou o link do card na descrição.</p>
+          </div>
+          <div id="gh-status" class="conn-status" aria-live="polite"></div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-primary" id="gh-save">Salvar e testar</button>
+            <button type="button" class="btn btn-ghost btn-danger-text" id="gh-remove" hidden>Remover token</button>
           </div>
         </section>
 
@@ -429,6 +494,92 @@
         <footer class="dialog-footer">
           <button value="cancel" class="btn btn-secondary">Cancelar</button>
           <button value="ok" class="btn btn-primary" id="confirm-ok">Confirmar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Lançar horas em um card (Kanban e cronômetro) -->
+    <dialog id="log-dialog" class="dialog dialog-sm" aria-labelledby="log-title">
+      <form class="dialog-body" id="log-form" novalidate>
+        <header class="dialog-header"><h2 id="log-title">Lançar horas</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+          <p id="log-card"></p>
+          <div class="form-grid form-grid-2">
+            <div class="field"><label for="log-time">Tempo</label><input type="text" id="log-time" placeholder="1:30, 45m ou 1,5" autocomplete="off" /></div>
+            <div class="field"><label for="log-date">Data</label><input type="date" id="log-date" /></div>
+            <div class="field span-2"><label for="log-subtask">Subtarefa</label><select id="log-subtask"></select></div>
+            <div class="field span-2"><label for="log-category">Categoria</label><select id="log-category"></select></div>
+            <div class="field span-2"><label for="log-comment">Comentário</label><textarea id="log-comment" rows="2" maxlength="1000"></textarea></div>
+          </div>
+          <div id="log-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="log-save">Lançar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: bloquear card -->
+    <dialog id="kb-block-dialog" class="dialog dialog-sm" aria-labelledby="kb-block-title">
+      <form class="dialog-body" id="kb-block-form" novalidate>
+        <header class="dialog-header"><h2 id="kb-block-title">Bloquear card</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+            <div class="field"><label for="kb-block-reason">Motivo</label><select id="kb-block-reason"></select></div>
+            <div class="field"><label for="kb-block-comment">O que está impedindo?</label><textarea id="kb-block-comment" rows="2" maxlength="1000"></textarea></div>
+          <div id="kb-block-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="kb-block-save">Bloquear</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: novo card -->
+    <dialog id="kb-new-dialog" class="dialog" aria-labelledby="kb-new-heading">
+      <form class="dialog-body" id="kb-new-form" novalidate>
+        <header class="dialog-header"><h2 id="kb-new-heading">Novo card</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+          <div class="form-grid form-grid-2">
+            <div class="field span-2"><label for="kb-new-title">Título</label><input type="text" id="kb-new-title" maxlength="1000" autocomplete="off" /></div>
+            <div class="field span-2"><label for="kb-new-description">Descrição</label><textarea id="kb-new-description" rows="3"></textarea></div>
+            <div class="field span-2 kb-parent" id="kb-new-parent-field"><label for="kb-new-parent">Card pai</label>
+              <input type="text" id="kb-new-parent" placeholder="Número ou título (opcional)" autocomplete="off" />
+              <div class="kb-parent-chosen" id="kb-new-parent-chosen" hidden></div>
+              <div class="kb-parent-list" id="kb-new-parent-list" hidden></div></div>
+            <div class="field"><label for="kb-new-column">Coluna</label><select id="kb-new-column"></select></div>
+            <div class="field" id="kb-new-lane-field"><label for="kb-new-lane">Raia</label><select id="kb-new-lane"></select></div>
+            <div class="field"><label for="kb-new-type">Tipo</label><select id="kb-new-type"></select></div>
+            <div class="field"><label for="kb-new-owner">Responsável</label><select id="kb-new-owner"></select></div>
+            <div class="field span-2"><label for="kb-new-co-owner">Corresponsáveis</label><div class="kb-co-owner-field" id="kb-new-co-owners"></div></div>
+            <div class="field"><label for="kb-new-priority">Prioridade</label><select id="kb-new-priority"></select></div>
+            <div class="field"><label for="kb-new-deadline">Prazo</label><input type="date" id="kb-new-deadline" /></div>
+          </div>
+          <div id="kb-new-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="kb-new-save">Criar card</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: motivo para passar do limite -->
+    <dialog id="kb-reason-dialog" class="dialog dialog-sm" aria-labelledby="kb-reason-title">
+      <form method="dialog" class="dialog-body">
+        <header class="dialog-header"><h2 id="kb-reason-title">Passar do limite?</h2></header>
+        <p id="kb-reason-text" class="confirm-message"></p>
+        <div class="field">
+          <label for="kb-reason">Motivo</label>
+          <input type="text" id="kb-reason" maxlength="1000" required autocomplete="off" placeholder="Ex.: correção urgente em produção" />
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button value="ok" class="btn btn-primary">Mover mesmo assim</button>
         </footer>
       </form>
     </dialog>

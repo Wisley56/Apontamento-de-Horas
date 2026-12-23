@@ -10,7 +10,7 @@ não é gravada nem registrada em log.
 import io
 import os
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import openpyxl
 from fastapi import FastAPI, Header, HTTPException, Query, Response
@@ -20,6 +20,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from pydantic import BaseModel, Field
 
 from services.businessmap_client import BusinessmapClient, BusinessmapError
+from services.github_client import GithubClient
+from services.github_error import GithubError
 from services.holidays_service import get_holidays_for_period, get_states_list
 
 app = FastAPI(
@@ -37,7 +39,7 @@ app.add_middleware(
     allow_origins=_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Businessmap-Key"],
+    allow_headers=["Content-Type", "X-Businessmap-Key", "X-Github-Token"],
 )
 
 
@@ -178,6 +180,147 @@ async def bm_create_logged_time(batch: LoggedTimeBatch, x_businessmap_key: Optio
     items = [i.model_dump() for i in batch.items]
     created = await bm_call(x_businessmap_key, lambda c: c.create_logged_times(items, batch.user_id))
     return {"created": created, "count": len(created)}
+
+
+# ============ GitHub ============
+
+@app.get("/api/github/pulls")
+async def github_pulls(scope: str = Query(max_length=1000), x_github_token: Optional[str] = Header(None)):
+    """Pull requests abertos, integrados há pouco e os que esperam revisão do usuário."""
+    try:
+        async with GithubClient(x_github_token or "") as client:
+            return await client.pull_requests(scope)
+    except GithubError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+# ============ Kanban ============
+
+@app.get("/api/bm/kanban/directory")
+async def bm_kanban_directory(x_businessmap_key: Optional[str] = Header(None)):
+    """Nomes de pessoas, tipos de card e áreas de trabalho. O frontend guarda durante a sessão."""
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_directory())
+
+
+@app.get("/api/bm/kanban/overview")
+async def bm_kanban_overview(
+    user_id: int, scope: Literal["mine", "all"] = "mine", x_businessmap_key: Optional[str] = Header(None)
+):
+    """Times e cards ativos para "Meu foco" e "Todos os times"."""
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_overview(user_id, only_mine=scope == "mine"))
+
+
+@app.get("/api/bm/kanban/boards/{board_id}")
+async def bm_kanban_board(board_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.kanban(board_id))
+
+
+@app.get("/api/bm/kanban/cards/{card_id}")
+async def bm_kanban_card(card_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_card(card_id))
+
+
+class CardChanges(BaseModel):
+    """Só os campos enviados são alterados; nulo limpa responsável ou prazo."""
+    owner_user_id: Optional[int] = None
+    priority: Optional[int] = Field(None, ge=1, le=4)
+    deadline: Optional[str] = None      # YYYY-MM-DD
+    co_owner_ids_to_add: List[int] = Field(default_factory=list)
+    co_owner_ids_to_remove: List[int] = Field(default_factory=list)
+
+
+class CardMove(BaseModel):
+    from_column_id: int
+    from_lane_id: int
+    column_id: int
+    lane_id: int
+    position: Optional[int] = Field(None, ge=0)
+    exceeding_reason: Optional[str] = None
+    changes: CardChanges = Field(default_factory=CardChanges)
+
+
+@app.patch("/api/bm/kanban/cards/{card_id}/position")
+async def bm_kanban_move(card_id: int, move: CardMove, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.move_card(card_id, **move.model_dump(exclude_unset=True)))
+
+
+class NewCard(CardChanges):
+    title: str
+    column_id: int
+    lane_id: int
+    description: Optional[str] = None
+    type_id: Optional[int] = None
+    parent_card_id: Optional[int] = None
+    exceeding_reason: Optional[str] = None
+
+
+@app.post("/api/bm/kanban/cards")
+async def bm_kanban_create(card: NewCard, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.create_card(**card.model_dump(exclude_unset=True)))
+
+
+@app.patch("/api/bm/kanban/cards/{card_id}")
+async def bm_kanban_update(card_id: int, changes: CardChanges, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.update_card(card_id, changes.model_dump(exclude_unset=True)))
+
+
+class NewComment(BaseModel):
+    text: str
+
+
+@app.post("/api/bm/kanban/cards/{card_id}/comments")
+async def bm_kanban_comment(card_id: int, body: NewComment, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.add_comment(card_id, body.text))
+
+
+class NewSubtask(BaseModel):
+    description: str
+
+
+@app.post("/api/bm/kanban/cards/{card_id}/subtasks")
+async def bm_kanban_add_subtask(card_id: int, body: NewSubtask, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.add_subtask(card_id, body.description))
+
+
+class SubtaskState(BaseModel):
+    finished: bool
+
+
+@app.patch("/api/bm/kanban/cards/{card_id}/subtasks/{subtask_id}")
+async def bm_kanban_finish_subtask(
+    card_id: int, subtask_id: int, body: SubtaskState, x_businessmap_key: Optional[str] = Header(None)
+):
+    return await bm_call(x_businessmap_key, lambda c: c.finish_subtask(card_id, subtask_id, body.finished))
+
+
+@app.get("/api/bm/kanban/boards/{board_id}/block-reasons")
+async def bm_kanban_block_reasons(board_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return {"reasons": await bm_call(x_businessmap_key, lambda c: c.block_reasons(board_id))}
+
+
+@app.get("/api/bm/kanban/boards/{board_id}/rules/{kind}")
+async def bm_kanban_rules(
+    board_id: int, kind: Literal["arrival", "departure"], x_businessmap_key: Optional[str] = Header(None)
+):
+    """Condições que explicam a recusa ao criar ou mover um card."""
+    return {"rules": await bm_call(x_businessmap_key, lambda c: c.movement_rules(board_id, kind))}
+
+
+class CardBlock(BaseModel):
+    comment: str
+    reason_id: Optional[int] = None
+
+
+@app.post("/api/bm/kanban/cards/{card_id}/block")
+async def bm_kanban_block(card_id: int, body: CardBlock, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.block_card(card_id, body.comment, body.reason_id))
+
+
+@app.delete("/api/bm/kanban/cards/{card_id}/block")
+async def bm_kanban_unblock(card_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.unblock_card(card_id))
 
 
 # ============ Conferência ============
