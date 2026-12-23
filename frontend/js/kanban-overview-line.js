@@ -3,6 +3,8 @@
 import { esc, icon } from "./ui.js";
 import { isoToBr, toISODateLocal } from "./hours.js";
 import { PRIORITIES, cardRef, daysInPosition } from "./kanban-board.js";
+import { pullsOf } from "./pulls-store.js";
+import { pullTagHtml } from "./pulls-view.js";
 import { isCardStale } from "./kanban-overview.js";
 
 function deadlineHtml(card) {
@@ -23,7 +25,7 @@ export function cardLineHtml(card, { team, place = "", actions = "" } = {}) {
         ${card.priority < 3 ? `<span class="kb-priority is-p${card.priority}">${PRIORITIES[card.priority]}</span>` : ""}
         ${card.is_blocked ? `<span class="kb-tag is-danger">${icon("alert")}<span>${esc(card.block_comment || "Bloqueado")}</span></span>` : ""}
         ${isCardStale(card) ? `<span class="kb-tag is-warn">Parado há ${daysInPosition(card)} dias</span>` : ""}
-        ${deadlineHtml(card)}</div>
+        ${deadlineHtml(card)}${pullTagHtml(pullsOf(card))}</div>
     </div>
     <div class="kb-line-actions">${actions}</div>
   </li>`;

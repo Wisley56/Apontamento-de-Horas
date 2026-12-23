@@ -15,7 +15,8 @@ import { looksLikePontoReport, parsePontoReport } from "./ponto-report.js";
 import { extractPdfText } from "./pdf-text.js";
 import { reconcileLaunched } from "./launched-sync.js";
 import { initConference, showConference, resetConference } from "./conference.js";
-import { initKanban, showKanban, hideKanban, refreshKanban, refreshKanbanHours, resetKanban } from "./kanban.js";
+import { initGithubSettings, openGithubSettings } from "./github-settings.js";
+import { initKanban, showKanban, hideKanban, refreshKanban, refreshKanbanHours, refreshKanbanPulls, resetKanban } from "./kanban.js";
 import { initLogDialog } from "./log-dialog.js";
 import { initTimerBar } from "./timer-bar.js";
 import {
@@ -135,6 +136,7 @@ async function init() {
   bindProfile();
   initConference({ workedMinutes, onChanged: syncLaunched, needKey: openSettings });
   initKanban({ needKey: openSettings, dailyMinutes: expectedMinutes });
+  initGithubSettings({ onChange: refreshKanbanPulls });
   initLogDialog({ onLogged: () => { // Apontar e Conferir buscam de novo quando forem abertos
     sync.at = 0;
     resetConference();
@@ -997,6 +999,7 @@ function openSettings() {
   $("#pref-journey").value = settings.journey;
   $("#pref-theme").value = settings.theme;
   renderConnStatus();
+  openGithubSettings();
   openDialog($("#settings-dialog"));
 }
 

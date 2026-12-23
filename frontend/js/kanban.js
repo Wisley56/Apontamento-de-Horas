@@ -18,6 +18,7 @@ import { initNewCardDialog, openNewCardDialog } from "./kanban-new-card-dialog.j
 import { initOverview, invalidateOverview, invalidateToday, refreshOverview, resetOverview, showOverview } from "./kanban-overview-screen.js";
 import { optionsHtml } from "./kanban-options.js";
 import { refusalText, refusedBy, rulesFor } from "./kanban-rules.js";
+import { loadPulls, pullsNotice, pullsOf } from "./pulls-store.js";
 import { avatarHtml, boardHtml, teamListHtml } from "./kanban-view.js";
 import { openLogDialog } from "./log-dialog.js";
 import { getTimer, startTimerFor, stopAndLog } from "./timer-bar.js";
@@ -77,6 +78,12 @@ export function refreshKanban() {
   else refreshOverview();
 }
 
+/** A configuração do GitHub mudou: atualiza as etiquetas e busca de novo. */
+export function refreshKanbanPulls() {
+  refreshKanban();
+  if (!$("#view-kanban").hidden) loadPulls(refreshKanban, { force: true });
+}
+
 /** Horas foram lançadas em qualquer tela. */
 export const refreshKanbanHours = invalidateToday;
 
@@ -84,7 +91,7 @@ export const refreshKanbanHours = invalidateToday;
 export function initKanban(h = {}) {
   hooks = h;
   bind();
-  initOverview({ openBoard, dailyMinutes: h.dailyMinutes, afterSaves: () => saveQueue });
+  initOverview({ openBoard, dailyMinutes: h.dailyMinutes, openSettings: () => hooks.needKey?.(), afterSaves: () => saveQueue });
 }
 
 const isBoardMode = () => prefs.mode === "board" || !getApiKey();
@@ -128,6 +135,7 @@ export function showKanban() {
   });
   $("#kb-board-view").hidden = !board;
   $("#kb-overview").hidden = board;
+  if (getApiKey()) loadPulls(refreshKanban);
   if (!board) return showOverview(prefs.mode);
   if (getApiKey() && !K.loading && Date.now() - K.loadedAt > RELOAD_GAP_MS) load();
   else render();
@@ -253,7 +261,7 @@ function people() {
 const viewContext = () => ({
   timerCardId: getTimer()?.card.card_id,
   columns: workflow().columns, allCards: workflowCards(), limitBySize: K.board.limit_by_size,
-  collapsed: collapsedColumns(), expanded: K.expanded, openId: K.openId, filtering: isFiltering(), typeName, personName,
+  collapsed: collapsedColumns(), expanded: K.expanded, openId: K.openId, filtering: isFiltering(), typeName, personName, pullsOf,
 });
 
 // ---------- renderização ----------
@@ -287,6 +295,7 @@ function renderBoard() {
   const el = $("#kb-board");
   $("#kb-notice").innerHTML = [
     K.error && K.board ? `Não foi possível atualizar: ${esc(K.error)} O quadro abaixo é o da última busca.` : "",
+    esc(pullsNotice()),
     K.board?.truncated ? "Este quadro tem cards demais: só os 3.000 primeiros foram carregados, então as contagens estão incompletas." : "",
   ].filter(Boolean).map((t) => `<p>${t}</p>`).join("");
   if (!getApiKey() || !workflow()) {
@@ -593,7 +602,10 @@ function setFilter(change) {
 
 const ACTIONS = {
   settings: () => hooks.needKey?.(),
-  refresh: () => load(),
+  refresh: () => {
+    loadPulls(refreshKanban, { force: true });
+    load();
+  },
   teams: () => ($("#kb-teams").hidden ? openTeams() : closeTeams()),
   mine: () => setFilter({ person: K.filter.person === K.user?.user_id ? null : K.user?.user_id }),
   blocked: () => setFilter({ only: K.filter.only === "blocked" ? "" : "blocked" }),

@@ -3,6 +3,7 @@
 import { esc, icon } from "./ui.js";
 import { minutesToHHMM } from "./hours.js";
 import { focusGroups } from "./kanban-overview.js";
+import { reviewsHtml } from "./pulls-view.js";
 import { cardLineHtml } from "./kanban-overview-line.js";
 
 const FIRST_CARDS = 8;
@@ -23,6 +24,9 @@ function sectionHtml(key, title, cards, empty, ctx) {
     ${cards.length ? `<ul class="kb-lines">${lines}</ul>` : `<p class="muted">${empty}</p>`}
     ${rest ? `<button type="button" class="btn btn-ghost btn-sm" data-ov-more="${key}">Mostrar mais ${rest}</button>` : ""}</section>`;
 }
+
+const connectHtml = `<section class="panel"><h2>Pull requests</h2><p class="muted">Conecte o GitHub para ver os reviews que esperam por você e a situação dos PRs nos cards.</p>
+  <button type="button" class="btn btn-secondary btn-sm" data-ov-settings>Conectar o GitHub</button></section>`;
 
 /** @param {{ entries: object[]|null, error: string, target: number|null }} today */
 function todayHtml({ entries, error, target }) {
@@ -47,7 +51,8 @@ export function focusHtml(overview, today, ctx) {
   const { doing, blocked, next } = focusGroups(overview.cards, ctx.me);
   return `<div class="kb-focus"><div class="kb-stack">
     ${sectionHtml("doing", "Em andamento", doing, "Nada em andamento. Puxe um dos próximos.", ctx)}
+    ${ctx.toReview ? reviewsHtml(ctx.toReview) : ""}
     ${blocked.length ? sectionHtml("blocked", "Bloqueados", blocked, "", ctx) : ""}
     ${sectionHtml("next", "Próximos", next, "Sem cards na fila.", ctx)}
-  </div>${todayHtml(today)}</div>`;
+  </div><div class="kb-stack kb-side">${todayHtml(today)}${ctx.toReview ? "" : connectHtml}</div></div>`;
 }

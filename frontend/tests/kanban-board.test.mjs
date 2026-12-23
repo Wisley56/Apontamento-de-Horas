@@ -64,7 +64,7 @@ test("o quadro escapa textos e destaca a coluna acima do limite", () => {
   const cards = [card(1, { title: "<img src=x>", column_id: 2 }), card(2, { column_id: 2 })];
   const html = boardHtml(buildLanes(cards, "none"), {
     columns, allCards: cards, limitBySize: false, collapsed: new Set(), expanded: new Set(), openId: null, filtering: false,
-    typeName: () => "", personName: () => "",
+    pullsOf: () => [], typeName: () => "", personName: () => "",
   });
   assert.ok(!html.includes("<img"));
   assert.ok(html.includes("2 / 1"));

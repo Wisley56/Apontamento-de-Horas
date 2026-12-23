@@ -18,8 +18,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, bm = false, raw = false } = {}) {
-  const headers = {};
+export async function request(path, { method = "GET", body, bm = false, raw = false, headers: extra = {} } = {}) {
+  const headers = { ...extra };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (bm) {
     const key = getApiKey();

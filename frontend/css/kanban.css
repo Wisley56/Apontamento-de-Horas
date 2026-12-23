@@ -172,8 +172,15 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 @media (max-width: 900px) {
   .kb-focus { grid-template-columns: minmax(0, 1fr); }
-  .kb-focus > .panel { order: -1; }
+  .kb-focus > .kb-side { order: -1; }
   .kb-team-line { grid-template-columns: minmax(0, 1fr) auto; }
   .kb-team-line .kb-flow, .kb-team-line .kb-signals, .kb-team-line > p { grid-column: 1 / -1; grid-row: auto; }
   .kb-team-line > button { grid-row: 1; grid-column: 2; }
 }
+
+/* pull requests */
+
+.kb-tag.is-muted { background: var(--surface-3); color: var(--text-2); }
+.kb-pull { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+.kb-lines a { color: var(--accent); font-weight: 600; }
+.kb-line.is-tight > .kb-tag { flex: none; }

@@ -351,6 +351,25 @@
         </section>
 
         <section class="settings-section">
+          <h3>Pull requests do GitHub <span class="muted small">(opcional)</span></h3>
+          <div class="field">
+            <label for="gh-token">Token do GitHub</label>
+            <input type="password" id="gh-token" autocomplete="off" spellcheck="false" placeholder="Cole seu token" />
+            <p class="hint">No GitHub: <strong>Settings</strong> → <strong>Developer settings</strong> → <strong>Personal access tokens</strong>. Basta leitura de <strong>Pull requests</strong> (e de <strong>Contents</strong> e <strong>Commit statuses</strong>, para o CI). O token fica salvo só neste navegador.</p>
+          </div>
+          <div class="field">
+            <label for="gh-scope">Organização ou repositórios</label>
+            <input type="text" id="gh-scope" autocomplete="off" spellcheck="false" placeholder="minha-org, outra-org/repositorio" />
+            <p class="hint">Um PR aparece no card quando tem o número dele na branch ou no título, ou o link do card na descrição.</p>
+          </div>
+          <div id="gh-status" class="conn-status" aria-live="polite"></div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-primary" id="gh-save">Salvar e testar</button>
+            <button type="button" class="btn btn-ghost btn-danger-text" id="gh-remove" hidden>Remover token</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
           <h3>Preferências</h3>
           <div class="form-grid form-grid-2">
             <div class="field">

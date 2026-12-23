@@ -10,6 +10,8 @@ import { cardRef } from "./kanban-board.js";
 import { focusHtml } from "./kanban-focus-view.js";
 import { teamsHtml } from "./kanban-teams-view.js";
 import { openLogDialog } from "./log-dialog.js";
+import { getGithub } from "./github.js";
+import { loadPulls, pullsNotice, pullsToReview } from "./pulls-store.js";
 import { getTimer, startTimerFor, stopAndLog } from "./timer-bar.js";
 
 const RELOAD_GAP_MS = 60 * 1000; // a API permite 30 consultas por minuto
@@ -24,7 +26,7 @@ function emptyState() {
 
 /**
  * @param {{ openBoard: (boardId: number, cardId?: number) => void, dailyMinutes: () => number,
- *   afterSaves: () => Promise<void> }} h
+ *   openSettings: () => void, afterSaves: () => Promise<void> }} h
  */
 export function initOverview(h) {
   host = h;
@@ -110,6 +112,7 @@ function render() {
   const notices = [
     O.error && current ? `Não foi possível atualizar: ${esc(O.error)} Os dados abaixo são os da última busca.` : "",
     current?.overview.truncated ? "Há cards demais nestes times: as contagens estão incompletas." : "",
+    current ? esc(pullsNotice()) : "",
   ].filter(Boolean).map((t) => `<p>${t}</p>`).join("");
   el.innerHTML = `${top}<div class="kb-notice">${notices}</div>${bodyHtml(current)}`;
   // A tela é refeita inteira: devolve o foco ao botão que o tinha.
@@ -127,6 +130,7 @@ function bodyHtml(current) {
   const teams = new Map(overview.teams.map((t) => [t.board_id, t]));
   const ctx = {
     me: O.user.user_id, expanded: O.expanded, timerCardId: getTimer()?.card.card_id,
+    toReview: getGithub() ? pullsToReview() : null, // nulo: GitHub não configurado
     teamOf: (card) => teams.get(card.board_id),
     personName: (id) => (id ? nameOf(O.directory.users, "user_id", id) || `Pessoa ${id}` : "Sem responsável"),
     workspaceName: (id) => nameOf(O.directory.workspaces, "workspace_id", id) || "",
@@ -154,5 +158,9 @@ function onClick(e) {
   } else if (d.ovScope) {
     O.scope = d.ovScope;
     showOverview("teams");
-  } else if ("ovRefresh" in d && !O.loading) load({ force: true });
+  } else if ("ovSettings" in d) host.openSettings();
+  else if ("ovRefresh" in d && !O.loading) {
+    loadPulls(refreshOverview, { force: true });
+    load({ force: true });
+  }
 }

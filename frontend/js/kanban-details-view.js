@@ -6,6 +6,7 @@ import { esc, icon } from "./ui.js";
 import { isoToBr } from "./hours.js";
 import { PRIORITIES, cardRef, daysInPosition } from "./kanban-board.js";
 import { coOwnersHtml } from "./kanban-co-owners.js";
+import { pullsSectionHtml } from "./pulls-view.js";
 import { columnPath, optionsHtml, peopleOptionsHtml } from "./kanban-options.js";
 
 const field = (id, label, control) => `<div class="field"><label for="${id}">${label}</label>${control}</div>`;
@@ -71,5 +72,5 @@ export function detailsHtml(card, column, details, draft, ctx) {
       <button type="button" class="btn-icon" data-kb-act="close" aria-label="Fechar detalhes">${icon("x")}</button></header>
     <h2 id="kb-details-title">${esc(card.title)}</h2>
     ${card.is_blocked ? `<p class="kb-block"><strong>Bloqueado.</strong> ${esc(card.block_comment)}</p>` : ""}
-    ${actionsHtml(card, ctx)}${fieldsHtml(card, column, ctx)}${infoHtml(card)}${moreHtml(details, draft, ctx)}`;
+    ${actionsHtml(card, ctx)}${fieldsHtml(card, column, ctx)}${infoHtml(card)}${pullsSectionHtml(ctx.pullsOf(card))}${moreHtml(details, draft, ctx)}`;
 }

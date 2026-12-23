@@ -4,6 +4,7 @@
 
 import { esc, icon } from "./ui.js";
 import { isoToBr } from "./hours.js";
+import { pullTagHtml } from "./pulls-view.js";
 import { PRIORITIES, cardRef, columnLoad, daysInPosition, initials, isStale } from "./kanban-board.js";
 
 const CARDS_PER_CELL = 30;
@@ -27,6 +28,7 @@ function cardHtml(card, column, ctx) {
     ${card.is_blocked ? `<span class="kb-tag is-danger">${icon("alert")}<span>${esc(card.block_comment || "Bloqueado")}</span></span>` : ""}
     ${ctx.timerCardId === card.card_id ? `<span class="kb-tag">${icon("clock")}<span>Cronômetro ligado</span></span>` : ""}
     ${stale ? `<span class="kb-tag is-warn">Parado há ${daysInPosition(card)} dias</span>` : ""}
+    ${pullTagHtml(ctx.pullsOf(card))}
     <span class="kb-row kb-meta">
       ${card.total_subtasks ? `<span title="Subtarefas concluídas">${icon("check")}${card.finished_subtasks}/${card.total_subtasks}</span>` : ""}
       ${card.deadline ? `<span title="Prazo">${icon("clock")}${esc(dateBr(card.deadline).slice(0, 5))}</span>` : ""}
