@@ -153,6 +153,17 @@ export const bm = {
     return cardsCache.get(key);
   },
 
+  /** Pessoas, tipos de card e áreas de trabalho: buscados uma vez por sessão. */
+  async kanbanDirectory() {
+    if (!cardsCache.has("kanban-directory")) cardsCache.set("kanban-directory", await request("/api/bm/kanban/directory", { bm: true }));
+    return cardsCache.get("kanban-directory");
+  },
+
+  kanbanBoard: (boardId) => request(`/api/bm/kanban/boards/${boardId}`, { bm: true }),
+  /** move: { from_column_id, from_lane_id, column_id, lane_id, position?, exceeding_reason? } */
+  moveCard: (cardId, move) => request(`/api/bm/kanban/cards/${cardId}/position`, { method: "PATCH", bm: true, body: move }),
+  kanbanCard: (cardId) => request(`/api/bm/kanban/cards/${cardId}`, { bm: true }),
+
   async loggedTime(fromIso, toIso) {
     const user = await bm.ensureUser();
     const q = new URLSearchParams({ user_id: user.user_id, from: fromIso, to: toIso });

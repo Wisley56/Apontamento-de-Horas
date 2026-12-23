@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./css/style.css" />
+    <link rel="stylesheet" href="./css/kanban.css" />
     <script>
       // Aplica o tema salvo antes da renderização para evitar "piscar".
       try {
@@ -65,6 +66,7 @@
         <nav class="view-tabs" aria-label="Seções">
           <button type="button" class="view-tab is-active" data-view="apontar" aria-current="page">Apontar</button>
           <button type="button" class="view-tab" data-view="conferencia">Conferir</button>
+          <button type="button" class="view-tab" data-view="kanban">Kanban</button>
         </nav>
         <div class="topbar-actions">
           <button type="button" class="btn-icon" id="theme-toggle" aria-label="Alternar tema claro/escuro" title="Alternar tema">
@@ -273,6 +275,40 @@
         <div class="summary" id="conf-summary"></div>
         <div id="conf-list" class="conf-list" aria-live="polite"></div>
       </section>
+
+      <!-- Kanban -->
+      <section id="view-kanban" aria-labelledby="kb-team-name" hidden>
+        <div class="kb-top">
+          <button type="button" class="kb-team-btn" id="kb-team" data-kb-act="teams" aria-expanded="false" aria-controls="kb-teams" disabled>
+            <h1 id="kb-team-name">Escolha um time</h1>
+            <svg class="icon"><use href="#i-chevron-down"></use></svg>
+          </button>
+          <span class="muted small" id="kb-updated" aria-live="polite"></span>
+          <button type="button" class="btn-icon" id="kb-refresh" data-kb-act="refresh" aria-label="Atualizar quadro" title="Atualizar quadro"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+          <div class="kb-teams" id="kb-teams" hidden>
+            <input type="search" id="kb-team-q" placeholder="Buscar time" aria-label="Buscar time" />
+            <div id="kb-team-list"></div>
+          </div>
+        </div>
+        <div class="kb-filters" id="kb-filters" hidden>
+          <div class="search">
+            <svg class="icon"><use href="#i-search"></use></svg>
+            <input type="search" id="kb-q" placeholder="Buscar card ou número" aria-label="Buscar card ou número" />
+          </div>
+          <div class="kb-people" id="kb-people" role="group" aria-label="Filtrar por pessoa"></div>
+          <select id="kb-person" aria-label="Pessoa"></select>
+          <button type="button" class="chip" data-kb-act="mine">Só meus</button>
+          <button type="button" class="chip" data-kb-act="blocked">Bloqueados</button>
+          <button type="button" class="chip" data-kb-act="stale" title="Em andamento e há 5 dias ou mais na mesma posição">Parados</button>
+          <select id="kb-type" aria-label="Tipo de card"></select>
+          <button type="button" class="btn btn-ghost btn-sm" data-kb-act="clear" hidden>Limpar filtros</button>
+          <select id="kb-group" aria-label="Agrupar em raias"></select>
+          <select id="kb-workflow" aria-label="Fluxo do quadro"></select>
+        </div>
+        <div class="kb-notice" id="kb-notice" aria-live="polite"></div>
+        <div class="kb-board" id="kb-board"></div>
+        <aside class="kb-details" id="kb-details" aria-labelledby="kb-details-title" hidden></aside>
+      </section>
     </main>
 
     <footer class="footer container">
@@ -429,6 +465,22 @@
         <footer class="dialog-footer">
           <button value="cancel" class="btn btn-secondary">Cancelar</button>
           <button value="ok" class="btn btn-primary" id="confirm-ok">Confirmar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: motivo para passar do limite -->
+    <dialog id="kb-reason-dialog" class="dialog dialog-sm" aria-labelledby="kb-reason-title">
+      <form method="dialog" class="dialog-body">
+        <header class="dialog-header"><h2 id="kb-reason-title">Passar do limite?</h2></header>
+        <p id="kb-reason-text" class="confirm-message"></p>
+        <div class="field">
+          <label for="kb-reason">Motivo</label>
+          <input type="text" id="kb-reason" maxlength="1000" required autocomplete="off" placeholder="Ex.: correção urgente em produção" />
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button value="ok" class="btn btn-primary">Mover mesmo assim</button>
         </footer>
       </form>
     </dialog>
