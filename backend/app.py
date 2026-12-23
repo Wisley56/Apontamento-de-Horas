@@ -180,6 +180,38 @@ async def bm_create_logged_time(batch: LoggedTimeBatch, x_businessmap_key: Optio
     return {"created": created, "count": len(created)}
 
 
+# ============ Kanban ============
+
+@app.get("/api/bm/kanban/directory")
+async def bm_kanban_directory(x_businessmap_key: Optional[str] = Header(None)):
+    """Nomes de pessoas, tipos de card e áreas de trabalho. O frontend guarda durante a sessão."""
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_directory())
+
+
+@app.get("/api/bm/kanban/boards/{board_id}")
+async def bm_kanban_board(board_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.kanban(board_id))
+
+
+@app.get("/api/bm/kanban/cards/{card_id}")
+async def bm_kanban_card(card_id: int, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.kanban_card(card_id))
+
+
+class CardMove(BaseModel):
+    from_column_id: int
+    from_lane_id: int
+    column_id: int
+    lane_id: int
+    position: Optional[int] = Field(None, ge=0)
+    exceeding_reason: Optional[str] = None
+
+
+@app.patch("/api/bm/kanban/cards/{card_id}/position")
+async def bm_kanban_move(card_id: int, move: CardMove, x_businessmap_key: Optional[str] = Header(None)):
+    return await bm_call(x_businessmap_key, lambda c: c.move_card(card_id, **move.model_dump()))
+
+
 # ============ Conferência ============
 
 def _check_period(from_date: str, to_date: str):

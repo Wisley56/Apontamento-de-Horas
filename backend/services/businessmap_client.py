@@ -16,6 +16,9 @@ Referência: docs/businessmap-openapi.json (Businessmap API v2). Pontos confirma
        co-donos vêm via expand=co_owner_ids e a busca é feita no frontend.
 - POST /openSearch/cards {query DSL}      → hits.hits[]._source (busca por título em todos os quadros)
 - GET /cards/{card_id}/subtasks           → data[] (subtask_id, description, owner_user_id, finished_at)
+- GET /cards/{card_id}, /cards/{card_id}/comments → detalhes e comentários de um card
+- GET /boards/{board_id}/currentStructure → fluxos, raias, colunas e limites (ver kanban_board.py)
+- GET /users, /cardTypes, /workspaces     → nomes usados no Kanban
 - GET /boards/{board_id}/loggedTimeCategories → data[] (category_id)
 - GET /loggedTimeCategories?category_ids=  → data[] (category_id, label, is_enabled)
 - GET /loggedTime?user_ids=&from_date=&to_date=&include_logged_time_for_subtasks=1
@@ -38,6 +41,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
+from services.kanban_board import build_board
+
 DEFAULT_BASE_URL = "https://lugardegente.businessmap.io/api/v2"
 MAX_MINUTES_PER_ENTRY = 24 * 60
 MAX_ENTRIES_PER_BATCH = 500
@@ -46,6 +51,8 @@ MAX_PAGES = 10
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
 SEARCH_LIMIT = 30
 MIN_SEARCH_CHARS = 2
+KANBAN_PAGE_SIZE = 1000
+KANBAN_MAX_PAGES = 3
 
 ERROR_MESSAGES = {
     400: "Requisição inválida para o Businessmap.",
@@ -88,6 +95,14 @@ def plain_text(value: Any) -> str:
     text = _BLOCK_RE.sub(" ", str(value))
     text = html.unescape(_TAG_RE.sub("", text))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def plain_lines(value: Any) -> str:
+    """Como plain_text, mas mantém a separação em linhas (descrições e comentários longos)."""
+    if not value:
+        return ""
+    lines = (plain_text(line) for line in _BLOCK_RE.sub("\n", str(value)).splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 def _unwrap_list(body: Any) -> Tuple[List[dict], Optional[dict]]:
@@ -650,3 +665,105 @@ class BusinessmapClient:
             }
             for e in created
         ]
+
+    # ---------- Kanban ----------
+
+    async def kanban(self, board_id: int) -> dict:
+        """Estrutura do quadro e seus cards ativos: duas consultas na maioria dos quadros."""
+        body = await self._request("GET", f"/boards/{int(board_id)}/currentStructure")
+        structure = body.get("data") or {}
+        params = {
+            "board_ids": _csv([int(board_id)]),
+            "state": "active",
+            "fields": "card_id,custom_id,title,owner_user_id,type_id,size,priority,deadline,workflow_id,"
+                      "column_id,lane_id,position,in_current_position_since,is_blocked,block_reason,"
+                      "finished_subtask_count,unfinished_subtask_count,comment_count",
+            "expand": "co_owner_ids,checked_column_checklist_items",
+            "per_page": KANBAN_PAGE_SIZE,
+        }
+        cards: List[dict] = []
+        all_pages = page = 1
+        while page <= min(all_pages, KANBAN_MAX_PAGES):
+            data, pagination = _unwrap_list(await self._request("GET", "/cards", params={**params, "page": page}))
+            cards.extend(data)
+            all_pages = int((pagination or {}).get("all_pages") or 1)
+            page += 1
+        return build_board(structure, cards, truncated=all_pages > KANBAN_MAX_PAGES)
+
+    async def move_card(
+        self,
+        card_id: int,
+        from_column_id: int,
+        from_lane_id: int,
+        column_id: int,
+        lane_id: int,
+        position: Optional[int] = None,
+        exceeding_reason: Optional[str] = None,
+    ) -> dict:
+        """
+        Move um card de coluna, raia e/ou posição (0 é a primeira da célula).
+        Antes confere se ele ainda está onde o usuário o via, para não desfazer a
+        movimentação de outra pessoa.
+        """
+        path = f"/cards/{int(card_id)}"
+        current = (await self._request("GET", path)).get("data") or {}
+        if (current.get("column_id"), current.get("lane_id")) != (from_column_id, from_lane_id):
+            raise BusinessmapError(409, "Este card já mudou de lugar no Businessmap. O quadro foi atualizado.")
+        body: Dict[str, Any] = {"column_id": int(column_id), "lane_id": int(lane_id)}
+        if position is not None:
+            body["position"] = max(0, int(position))
+        reason = (exceeding_reason or "").strip()
+        if reason:
+            body["exceeding_reason"] = reason[:1000]
+        await self._request("PATCH", path, json=body)
+        return {"card_id": int(card_id), "column_id": int(column_id), "lane_id": int(lane_id)}
+
+    async def _optional_list(self, path: str, params: dict) -> List[dict]:
+        """Lista de apoio: sem permissão para vê-la, o quadro continua funcionando sem os nomes."""
+        try:
+            data, _ = _unwrap_list(await self._request("GET", path, params=params))
+            return data
+        except BusinessmapError as e:
+            if e.status in (403, 404):
+                return []
+            raise
+
+    async def kanban_directory(self) -> dict:
+        """Nomes de pessoas, tipos de card e áreas de trabalho, comuns a todos os quadros."""
+        users = await self._optional_list("/users", {"fields": "user_id,username,realname"})
+        types = await self._optional_list("/cardTypes", {"fields": "type_id,name"})
+        workspaces = await self._optional_list("/workspaces", {"fields": "workspace_id,name"})
+        return {
+            "users": [{"user_id": u.get("user_id"), "name": u.get("realname") or u.get("username")} for u in users],
+            "types": [{"type_id": t.get("type_id"), "name": t.get("name")} for t in types],
+            "workspaces": [{"workspace_id": w.get("workspace_id"), "name": w.get("name")} for w in workspaces],
+        }
+
+    async def kanban_card(self, card_id: int) -> dict:
+        """Descrição, subtarefas e comentários de um card, em texto simples."""
+        card = (await self._request("GET", f"/cards/{int(card_id)}")).get("data") or {}
+        comments, _ = _unwrap_list(await self._request("GET", f"/cards/{int(card_id)}/comments"))
+        base = self._client.base_url
+        return {
+            "card_id": card.get("card_id", card_id),
+            "description": plain_lines(card.get("description")),
+            "url": f"{base.scheme}://{base.netloc.decode()}/ctrl_board/{card.get('board_id')}/cards/{int(card_id)}/details/",
+            "subtasks": [
+                {
+                    "subtask_id": s.get("subtask_id"),
+                    "description": plain_text(s.get("description")) or f"Subtarefa {s.get('subtask_id')}",
+                    "finished": bool(s.get("finished_at")),
+                }
+                for s in (card.get("subtasks") or [])
+                if isinstance(s, dict)
+            ],
+            "comments": [
+                {
+                    "comment_id": c.get("comment_id"),
+                    "text": plain_lines(c.get("text")),
+                    "created_at": c.get("created_at"),
+                    "author": c.get("author") or c.get("sender") or {},
+                }
+                for c in sorted(comments, key=lambda c: c.get("created_at") or "", reverse=True)
+            ],
+        }
