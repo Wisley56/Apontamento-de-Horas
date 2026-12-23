@@ -30,7 +30,10 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
   - **editar** tempo, comentário, data e categoria direto no Businessmap (`PATCH`);
   - **remover a categoria**: a API não aceita categoria vazia na edição, então o app cadastra um novo lançamento sem categoria e exclui o antigo (nessa ordem, para nada se perder; se a exclusão falhar, o app avisa). O mesmo recurso é oferecido, com confirmação, se o Businessmap recusar uma mudança de data ou categoria;
   - **excluir** um lançamento, com confirmação.
-- **Kanban** (aba no topo): mostra o quadro do time escolhido, com as colunas, subcolunas, raias e limites do Businessmap.
+- **Kanban** (aba no topo), em três visões:
+  - **Meu foco**: seus cards em andamento, bloqueados e próximos, como responsável ou corresponsável, em todos os seus times, com cronômetro, lançamento e as horas de hoje;
+  - **Todos os times**: cards por seção, bloqueados, parados e limites estourados de cada time, e a lista do que precisa de atenção;
+  - **Quadro**: mostra o quadro do time escolhido, com as colunas, subcolunas, raias e limites do Businessmap.
   - seletor de time (quadro) com busca, agrupado por área de trabalho; o app lembra o último;
   - filtros por texto, pessoa, tipo, bloqueados e parados (em andamento e há 5 dias ou mais na mesma posição);
   - raias do quadro, por pessoa ou por prioridade; clique no título de uma coluna para recolhê-la;
@@ -94,6 +97,7 @@ apontamento-horas/
 │   ├── services/
 │   │   ├── businessmap_client.py    # Cliente da API v2 do Businessmap
 │   │   ├── kanban_board.py          # Monta o quadro Kanban (puro, testável)
+│   │   ├── kanban_overview.py       # Resumo de vários times (puro, testável)
 │   │   └── holidays_service.py      # Feriados por UF
 │   └── tests/
 ├── frontend/
@@ -115,6 +119,9 @@ apontamento-horas/
 │   │   ├── kanban-view.js  # HTML do quadro
 │   │   ├── kanban-details-view.js # HTML do painel do card
 │   │   ├── kanban-card-actions.js # Gravações do painel do card
+│   │   ├── kanban-overview.js # Regras de Meu foco e Todos os times (puro, testável)
+│   │   ├── kanban-overview-screen.js # Busca e ações dessas duas visões
+│   │   ├── kanban-focus-view.js, kanban-teams-view.js, kanban-overview-line.js # HTML das duas visões
 │   │   ├── kanban-options.js # Opções dos campos de seleção
 │   │   ├── kanban-new-card-dialog.js, kanban-block-dialog.js # Diálogos do Kanban
 │   │   ├── kanban-co-owners.js # Campo de corresponsáveis
@@ -133,6 +140,7 @@ apontamento-horas/
 - O tempo é enviado em **segundos** (`minutos × 60`), que é o formato do campo `time` da API, então não há perda por arredondamento.
 - A busca em todos os quadros usa `GET /cards` (`card_ids`/`custom_ids`) para números e `POST /openSearch/cards` para nomes.
 - A conferência usa `GET /loggedTime` e completa card, quadro, subtarefa e categoria. A edição usa `PATCH /loggedTime/{id}` (tempo, comentário, data e categoria), e a exclusão usa `DELETE /loggedTime/{id}`.
+- Meu foco e Todos os times usam uma busca só: `GET /boards?expand=structure` e `GET /cards` por seção, em geral três consultas.
 - O Kanban usa `GET /boards/{id}/currentStructure` e `GET /cards` a cada busca (em geral, duas consultas) e só repete ao voltar à aba depois de um minuto ou pelo botão de atualizar.
 - Mover um card usa `GET /cards/{id}` (confere se ele ainda está no mesmo lugar) e `PATCH /cards/{id}` com `column_id`, `lane_id`, `position` e, se preciso, `exceeding_reason`.
 - Chamadas que criam algo (horas, cards, comentários, subtarefas) não são repetidas depois de um erro 502, 503 ou 504, porque o Businessmap pode ter gravado antes de falhar.
