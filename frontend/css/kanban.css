@@ -84,10 +84,14 @@ body.is-wide main.container { max-width: none; }
 .kb-block { padding: 10px 14px; border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
 .kb-text { white-space: pre-line; overflow-wrap: anywhere; }
 .kb-subtasks { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.kb-subtasks li { display: flex; gap: 8px; overflow-wrap: anywhere; }
-.kb-subtasks .icon { margin-top: 2px; color: var(--ok); }
-.kb-subtasks .is-done { color: var(--text-3); }
-.kb-open { flex: none; width: 14px; height: 14px; margin: 4px 2px 0; border: 2px solid var(--border-strong); border-radius: 50%; }
+.kb-subtasks .check { overflow-wrap: anywhere; }
+.kb-subtasks .is-done { color: var(--text-3); text-decoration: line-through; }
+.kb-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.kb-add { display: flex; gap: 8px; margin-top: 8px; }
+.kb-add .btn { flex: none; align-self: center; }
+.kb-add.is-comment { flex-direction: column; }
+.kb-add.is-comment .btn { align-self: flex-end; }
+.kb-add textarea, #log-comment, #kb-block-comment, #kb-new-description { min-height: 64px; font: inherit; }
 .kb-comment { padding: 10px 12px; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 
 @media (max-width: 639px) {
@@ -110,3 +114,27 @@ body.is-wide main.container { max-width: none; }
 body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 #kb-reason-dialog .field { padding: 0 var(--gutter) 16px; }
+
+/* Com o painel aberto, os avisos ficam ao lado dele, sem cobrir os botões. */
+@media (min-width: 1000px) {
+  body:has(#kb-details:not([hidden])) .toast { right: 504px; }
+}
+
+#kb-new-error, .toast { white-space: pre-line; }
+
+.kb-parent-list { display: grid; max-height: 220px; overflow: auto; padding: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+.kb-parent-list[hidden], .kb-parent-chosen[hidden] { display: none; }
+.kb-parent-list button { min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; text-align: left; overflow-wrap: anywhere; }
+.kb-parent-list button:hover, .kb-parent-list button:focus-visible { background: var(--accent-soft); }
+.kb-parent-list p { padding: 6px 10px; }
+.kb-parent-chosen { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+
+.kb-fields .is-wide-field { grid-column: 1 / -1; }
+.kb-co-owner-field { display: grid; gap: 6px; }
+.kb-co-owners { display: flex; flex-wrap: wrap; gap: 6px; }
+.kb-person { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding-left: 10px; border-radius: 20px; background: var(--surface-3); font-size: 0.88rem; overflow-wrap: anywhere; }
+.kb-person button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--text-3); }
+.kb-person button:hover { color: var(--danger); }
+.kb-person .icon { width: 14px; height: 14px; }
+.kb-meta .kb-with { margin-left: auto; }
+.kb-with + .kb-owner { margin-left: 0; }

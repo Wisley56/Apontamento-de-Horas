@@ -1,5 +1,6 @@
 /**
- * Aba Kanban: escolha do time (quadro do Businessmap), filtros, raias, detalhes e movimentação.
+ * Aba Kanban: escolha do time (quadro do Businessmap), filtros, raias, movimentação e criação de cards.
+ * As gravações do painel do card ficam em kanban-card-actions.js.
  *
  * Ao mover, a tela muda na hora e a gravação segue numa fila, na ordem em que foi feita.
  * Se o Businessmap recusar, o card volta ao lugar.
@@ -7,15 +8,24 @@
 
 import { bm, getApiKey } from "./api.js";
 import { esc, icon, $, storage, normalizeLabel, toast, openDialog, confirmDialog } from "./ui.js";
-import { SECTION_ARCHIVE, SECTION_DONE, buildLanes, filterCards } from "./kanban-board.js";
+import { PRIORITIES, SECTION_ARCHIVE, SECTION_DONE, buildLanes, cardRef, filterCards } from "./kanban-board.js";
 import { initDrag, isDragging } from "./kanban-drag.js";
-import { EXCEEDING, applyMove, dropPosition, exceededLimits, isAutoOrdered, pendingCriteria, placeOf } from "./kanban-moves.js";
-import { avatarHtml, boardHtml, cardRef, detailsHtml, teamListHtml } from "./kanban-view.js";
+import { EXCEEDING, applyMove, dropPosition, exceededLimits, isAutoOrdered, laneTarget, pendingCriteria, placeOf } from "./kanban-moves.js";
+import { createCardActions } from "./kanban-card-actions.js";
+import { detailsHtml } from "./kanban-details-view.js";
+import { initBlockDialog } from "./kanban-block-dialog.js";
+import { initNewCardDialog, openNewCardDialog } from "./kanban-new-card-dialog.js";
+import { optionsHtml } from "./kanban-options.js";
+import { refusalText, refusedBy, rulesFor } from "./kanban-rules.js";
+import { avatarHtml, boardHtml, teamListHtml } from "./kanban-view.js";
+import { openLogDialog } from "./log-dialog.js";
+import { getTimer, startTimerFor, stopAndLog } from "./timer-bar.js";
 
 const PREFS_KEY = "apnt_kanban_v1";
 const RELOAD_GAP_MS = 60 * 1000; // a API permite 30 consultas por minuto; voltar à aba não repete a busca
 const MAX_AVATARS = 8;
 const UNDO_MS = 8000;
+const RULE_MS = 15000; // a explicação de uma regra é mais longa
 const UNDO_REASON = "Movimentação desfeita";
 const NO_FILTER = { q: "", person: null, type: null, only: "" };
 
@@ -23,15 +33,44 @@ const prefs = { boardId: null, group: {}, collapsed: {}, ...storage.get(PREFS_KE
 let K = emptyState();
 let hooks = {};
 let loadToken = 0;
-let moveQueue = Promise.resolve();
-let moveCount = 0; // movimentações iniciadas; detecta uma busca que ficou desatualizada
+let saveQueue = Promise.resolve();
+let saveCount = 0; // gravações iniciadas; detecta uma busca que ficou desatualizada
 let renderPending = false;
 
 function emptyState() {
   return {
     boards: [], directory: null, board: null, workflowId: null, loadedAt: 0, loading: false, error: "",
-    filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {},
+    filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {},
   };
+}
+
+/** Enfileira uma gravação, para o Businessmap recebê-las na ordem em que foram feitas. */
+function save(run) {
+  saveCount++;
+  const result = saveQueue.then(run);
+  saveQueue = result.catch(() => {}); // quem chamou trata o erro; a fila segue
+  return result;
+}
+
+const cardActions = createCardActions({
+  card: (id) => findCard(id),
+  details: (id) => K.details[id]?.data,
+  draft: (id) => draftOf(id),
+  personName: (id) => personName(id),
+  board: () => ({ boardId: prefs.boardId, allowsGeneric: K.board.allows_generic_block }),
+  redraw: () => renderDetails(),
+  isOpen: (id) => K.openId === id,
+  save,
+  patchCard(id, changes) {
+    if (!findCard(id)) return;
+    K.board.cards = K.board.cards.map((c) => (c.card_id === id ? { ...c, ...changes } : c));
+    render();
+  },
+});
+
+/** O cronômetro mudou: atualiza o card e o painel, se a aba estiver aberta. */
+export function refreshKanban() {
+  if (!$("#view-kanban").hidden) render();
 }
 
 /** @param {{ needKey?: () => void }} h */
@@ -75,12 +114,12 @@ async function load() {
     if (prefs.boardId) {
       let board;
       let seen;
-      do { // uma busca feita durante uma movimentação traria o quadro antigo
-        await moveQueue;
-        seen = moveCount;
+      do { // uma busca feita durante uma gravação traria o quadro antigo
+        await saveQueue;
+        seen = saveCount;
         board = await bm.kanbanBoard(prefs.boardId);
         if (token !== loadToken) return;
-      } while (seen !== moveCount);
+      } while (seen !== saveCount);
       K.board = board;
       if (!board.workflows.some((w) => w.workflow_id === K.workflowId)) {
         K.workflowId = (board.workflows.find((w) => w.type === 0) || board.workflows[0])?.workflow_id ?? null;
@@ -103,7 +142,7 @@ function selectBoard(id) {
   if (id === prefs.boardId && K.board) return;
   prefs.boardId = id;
   savePrefs();
-  Object.assign(K, { board: null, workflowId: null, filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {} });
+  Object.assign(K, { board: null, workflowId: null, filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {} });
   load();
 }
 
@@ -145,7 +184,17 @@ function workflowCards() {
   return K.board.cards.filter((c) => ids.has(c.column_id));
 }
 
+const draftOf = (id) => (K.drafts[id] ??= { comment: "", subtask: "", sending: "" });
+
+function people() {
+  const onBoard = new Set(K.board.cards.map((c) => c.owner_user_id).filter(Boolean));
+  const ids = new Set([...onBoard, ...(K.directory?.users || []).map((u) => u.user_id)]);
+  if (K.user) ids.add(K.user.user_id);
+  return [...ids].map((id) => ({ id, name: personName(id), onBoard: onBoard.has(id) })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
+
 const viewContext = () => ({
+  timerCardId: getTimer()?.card.card_id,
   columns: workflow().columns, allCards: workflowCards(), limitBySize: K.board.limit_by_size,
   collapsed: collapsedColumns(), expanded: K.expanded, openId: K.openId, filtering: isFiltering(), typeName, personName,
 });
@@ -158,6 +207,7 @@ function render() {
   $("#kb-team").disabled = !K.boards.length;
   $("#kb-refresh").disabled = K.loading || !prefs.boardId;
   $("#kb-updated").textContent = K.loading ? "Atualizando…" : K.board && K.loadedAt ? `Atualizado às ${new Date(K.loadedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "";
+  $("#kb-new").hidden = !workflow();
   $("#kb-filters").hidden = !workflow();
   if (workflow()) renderFilters();
   renderBoard();
@@ -195,8 +245,6 @@ function renderBoard() {
   Object.assign(el, { scrollLeft, scrollTop });
   if (focused) $(`[data-kb-card="${focused}"]`, el)?.focus({ preventScroll: true });
 }
-
-const optionsHtml = (list, selected) => list.map(([v, label]) => `<option value="${esc(v)}" ${String(v) === String(selected ?? "") ? "selected" : ""}>${esc(label)}</option>`).join("");
 
 function renderFilters() {
   const cards = workflowCards();
@@ -240,7 +288,14 @@ function renderDetails() {
     return;
   }
   const column = workflow().columns.find((c) => c.column_id === card.column_id);
-  el.innerHTML = detailsHtml(card, column, K.details[card.card_id] || {}, viewContext());
+  // O painel é refeito a cada mudança: devolve o foco e o cursor a quem estava digitando.
+  const active = el.contains(document.activeElement) ? document.activeElement : null;
+  const { id, selectionStart, selectionEnd } = active || {};
+  el.innerHTML = detailsHtml(card, column, K.details[card.card_id] || {}, draftOf(card.card_id), { ...viewContext(), people: people() });
+  const again = id && document.getElementById(id);
+  if (!again) return;
+  again.focus({ preventScroll: true });
+  if (typeof selectionStart === "number") again.setSelectionRange(selectionStart, selectionEnd);
 }
 
 // ---------- movimentação ----------
@@ -248,31 +303,28 @@ function renderDetails() {
 const findCard = (id) => K.board?.cards.find((c) => c.card_id === id);
 const findColumn = (id) => workflow().columns.find((c) => c.column_id === id);
 
-/** Raias por pessoa ou prioridade só organizam a tela: o card não muda de dono ao trocar de raia. */
 function canDrop(cardId, cell) {
-  const card = findCard(cardId);
-  if (!card || !workflow()) return false;
-  if (!cell.kbLane) return true; // coluna recolhida: o card mantém a raia
-  if (groupBy() === "person") return cell.kbLane === `u${card.owner_user_id || 0}`;
-  if (groupBy() === "priority") return cell.kbLane === `p${card.priority}`;
-  return true;
+  return Boolean(cell && workflow() && findCard(cardId));
 }
 
 function dropCard(cardId, cell, followingIds) {
-  const lane_id = groupBy() === "lane" && cell.kbLane ? Number(cell.kbLane.slice(1)) : findCard(cardId).lane_id;
-  requestMove(cardId, { column_id: Number(cell.kbCell), lane_id }, followingIds);
+  const card = findCard(cardId);
+  // Coluna recolhida não tem raia: o card mantém a que tinha.
+  const { lane_id, changes } = laneTarget(card, groupBy(), cell.kbLane);
+  requestMove(cardId, { column_id: Number(cell.kbCell), lane_id }, followingIds, changes);
 }
 
 /** Confere critérios de saída e limites, pergunta o que for preciso e move. */
-async function requestMove(cardId, target, followingIds = []) {
+async function requestMove(cardId, target, followingIds = [], changes = {}) {
   const board = K.board;
   const card = findCard(cardId);
   const from = placeOf(board.cards, card);
   const sameCell = from.column_id === target.column_id && from.lane_id === target.lane_id;
   const autoOrdered = isAutoOrdered(findColumn(target.column_id), target.lane_id);
   const place = { ...target, position: dropPosition(board.cards, card, target, followingIds) };
-  if (sameCell && place.position === from.position) return;
-  if (sameCell && autoOrdered) {
+  const onlyPosition = sameCell && !Object.keys(changes).length;
+  if (onlyPosition && place.position === from.position) return;
+  if (onlyPosition && autoOrdered) {
     toast("Esta coluna é ordenada automaticamente pelo Businessmap.", "info");
     return;
   }
@@ -297,10 +349,18 @@ async function requestMove(cardId, target, followingIds = []) {
     toast("O quadro mudou enquanto você respondia. Mova o card de novo.", "warn");
     return;
   }
-  commitMove(card, from, place, { reason, over, autoOrdered });
+  commitMove(card, from, place, { reason, over, autoOrdered, changes });
 }
 
-const overLimit = (card, place) => exceededLimits(K.board.cards, card, place, { columns: workflow().columns, lanes: workflow().lanes, bySize: K.board.limit_by_size });
+const overLimit = (card, place) => exceededLimits(K.board.cards.includes(card) ? K.board.cards : [...K.board.cards, card], card, place, { columns: workflow().columns, lanes: workflow().lanes, bySize: K.board.limit_by_size });
+
+/** Se a recusa veio de uma regra do quadro, busca as condições e as explica; senão, devolve a mensagem original. */
+async function explainRefusal(error, boardId, { from, to }) {
+  const kind = refusedBy(error.message);
+  if (!kind) return error.message;
+  const rules = await bm.boardRules(boardId, kind).catch(() => []);
+  return refusalText(kind, rulesFor(rules, kind === "arrival" ? to : from, error.message), { personName, typeName });
+}
 
 function askReason(over) {
   const dialog = $("#kb-reason-dialog");
@@ -313,34 +373,34 @@ function askReason(over) {
   });
 }
 
-function commitMove(card, from, place, { reason = null, over = [], autoOrdered = false, undoing = false }) {
+function commitMove(card, from, place, { reason = null, over = [], autoOrdered = false, undoing = false, changes = {} }) {
   const boardId = prefs.boardId;
+  const workflow_id = K.workflowId;
   const column = findColumn(place.column_id);
   const sameColumn = from.column_id === place.column_id;
-  const changes = sameColumn ? {} : { in_position_since: new Date().toISOString() };
-  moveCount++;
-  K.board.cards = applyMove(K.board.cards, card.card_id, place, changes);
+  const before = Object.fromEntries(Object.keys(changes).map((k) => [k, card[k]]));
+  K.board.cards = applyMove(K.board.cards, card.card_id, place, { ...changes, ...(sameColumn ? {} : { in_position_since: new Date().toISOString() }) });
   render();
 
   const run = async () => {
     try {
       await bm.moveCard(card.card_id, {
         from_column_id: from.column_id, from_lane_id: from.lane_id, column_id: place.column_id, lane_id: place.lane_id,
-        position: autoOrdered ? null : place.position, exceeding_reason: reason,
+        position: autoOrdered ? null : place.position, exceeding_reason: reason, changes,
       });
     } catch (e) {
-      toast(`${cardRef(card)} não foi movido. ${e.message}`, "error", UNDO_MS);
+      explainRefusal(e, boardId, { from: { ...from, workflow_id }, to: { ...place, workflow_id } })
+        .then((text) => toast(`${cardRef(card)} não foi movido. ${text}`, "error", refusedBy(e.message) ? RULE_MS : UNDO_MS));
       if (prefs.boardId !== boardId || !K.board) return;
-      moveCount++;
-      K.board.cards = applyMove(K.board.cards, card.card_id, from, { in_position_since: card.in_position_since });
+      K.board.cards = applyMove(K.board.cards, card.card_id, from, { ...before, in_position_since: card.in_position_since });
       render();
       if (e.status !== 429) reloadAfterQueue();
       return;
     }
     if (undoing) toast(`${cardRef(card)} voltou para o lugar anterior.`, "success");
-    else if (prefs.boardId === boardId) announce(card, column, from, place, over);
+    else if (prefs.boardId === boardId) announce(card, column, from, place, { over, changes, before });
   };
-  moveQueue = moveQueue.then(run).catch((e) => console.error(e)); // um erro não pode travar a fila
+  save(run).catch((e) => console.error(e));
 }
 
 /** A falha pode vir de uma mudança feita por outra pessoa: busca o estado real. */
@@ -348,17 +408,22 @@ function reloadAfterQueue() {
   setTimeout(load, 0);
 }
 
-function announce(card, column, from, place, over) {
+function announce(card, column, from, place, { over, changes, before }) {
   const open = card.total_subtasks - card.finished_subtasks;
   const notes = [
     column.section >= SECTION_DONE && open > 0 ? `com ${open} ${open === 1 ? "subtarefa" : "subtarefas"} em aberto` : "",
     over.length ? "acima do limite" : "",
   ].filter(Boolean).join(" e ");
-  const text = from.column_id === place.column_id ? `${cardRef(card)} reposicionado` : `${cardRef(card)} movido para ${column.name}`;
-  toast(`${text}${notes ? `, ${notes}` : ""}.`, notes ? "warn" : "success", UNDO_MS, { label: "Desfazer", onClick: () => undoMove(card, from, place) });
+  const moved = from.column_id === place.column_id ? "" : ` movido para ${column.name}`;
+  const changed = [
+    "owner_user_id" in changes ? `responsável: ${changes.owner_user_id ? personName(changes.owner_user_id) : "ninguém"}` : "",
+    "priority" in changes ? `prioridade: ${PRIORITIES[changes.priority].toLowerCase()}` : "",
+  ].filter(Boolean).join(", ");
+  const text = `${cardRef(card)}${moved || (changed ? "" : " reposicionado")}${changed ? ` (${changed})` : ""}`;
+  toast(`${text}${notes ? `, ${notes}` : ""}.`, notes ? "warn" : "success", UNDO_MS, { label: "Desfazer", onClick: () => undoMove(card, from, place, before) });
 }
 
-function undoMove(original, from, place) {
+function undoMove(original, from, place, before) {
   const card = findCard(original.card_id);
   if (!card || !workflow() || card.column_id !== place.column_id || card.lane_id !== place.lane_id) {
     toast("Não dá para desfazer: o card já mudou de lugar ou o quadro foi trocado.", "warn");
@@ -366,7 +431,7 @@ function undoMove(original, from, place) {
   }
   const needsReason = K.board.exceeding_policy === EXCEEDING.NEEDS_REASON && overLimit(card, from).length > 0;
   commitMove(card, placeOf(K.board.cards, card), from, {
-    reason: needsReason ? UNDO_REASON : null, autoOrdered: isAutoOrdered(findColumn(from.column_id), from.lane_id), undoing: true,
+    reason: needsReason ? UNDO_REASON : null, autoOrdered: isAutoOrdered(findColumn(from.column_id), from.lane_id), undoing: true, changes: before,
   });
 }
 
@@ -377,7 +442,46 @@ function moveByKeyboard(cardId, step) {
   if (next) requestMove(cardId, { column_id: next.column_id, lane_id: card.lane_id });
 }
 
+// ---------- novo card ----------
+
+function newCard() {
+  if (!workflow()) return;
+  const boardId = prefs.boardId;
+  const workflow_id = K.workflowId;
+  openNewCardDialog({
+    columns: workflow().columns, lanes: workflow().lanes, types: K.directory?.types || [], people: people(), me: K.user?.user_id,
+    parents: K.board.cards.filter((c) => !workflow().columns.some((x) => x.column_id === c.column_id)), // cards dos outros fluxos
+    personName,
+    boardName: (id) => (id === boardId ? "" : K.boards.find((b) => b.board_id === id)?.name || ""),
+    async onSubmit(fields) {
+      const place = { column_id: fields.column_id, lane_id: fields.lane_id };
+      let reason = null;
+      if (K.board.exceeding_policy === EXCEEDING.NEEDS_REASON) {
+        const over = overLimit({ column_id: null, lane_id: null, size: null }, place);
+        if (over.length && !(reason = await askReason(over))) return false;
+      }
+      let card;
+      try {
+        card = await save(() => bm.createCard({ ...fields, exceeding_reason: reason }));
+      } catch (e) {
+        throw new Error(await explainRefusal(e, boardId, { to: { ...place, workflow_id } }));
+      }
+      if (prefs.boardId === boardId && K.board) {
+        K.board.cards = applyMove([...K.board.cards.filter((c) => c.card_id !== card.card_id), card], card.card_id, { ...place, position: card.position });
+        render();
+      }
+      toast(`${cardRef(card)} criado.`, "success", UNDO_MS, { label: "Abrir", onClick: () => findCard(card.card_id) && openCard(card.card_id) });
+      return true;
+    },
+  });
+}
+
 // ---------- ações ----------
+
+const openCardInfo = () => {
+  const card = findCard(K.openId);
+  return { card_id: card.card_id, board_id: prefs.boardId, ref: cardRef(card), title: card.title };
+};
 
 function openCard(id) {
   K.openId = id;
@@ -440,9 +544,17 @@ const ACTIONS = {
   clear: () => setFilter(NO_FILTER),
   close: closeCard,
   "retry-card": () => loadDetails(K.openId),
+  new: newCard,
+  log: () => openLogDialog(openCardInfo()),
+  "timer-start": () => startTimerFor(openCardInfo()),
+  "timer-stop": stopAndLog,
+  block: () => cardActions.block(K.openId),
+  unblock: () => cardActions.unblock(K.openId),
 };
 
 function onClick(e) {
+  const removed = e.target.closest("#kb-details [data-co-owner-remove]");
+  if (removed) return cardActions.setCoOwner(K.openId, Number(removed.dataset.coOwnerRemove), false);
   const el = e.target.closest("[data-kb-act], [data-kb-card], [data-kb-board], [data-kb-person], [data-kb-collapse], [data-kb-more]");
   if (!el) return;
   const d = el.dataset;
@@ -473,10 +585,42 @@ function onKeydown(e) {
     return;
   }
   const typing = e.target.closest("input, select, textarea");
-  if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && workflow()) {
+  if (typing) {
+    if (e.key === "Enter" && e.ctrlKey && e.target.id === "kb-new-comment") cardActions.addComment(K.openId);
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || !workflow()) return;
+  if (e.key === "/") {
     e.preventDefault();
     $("#kb-q").focus();
+  } else if (e.key === "c") {
+    e.preventDefault();
+    newCard();
   }
+}
+
+function onDetailsChange(e) {
+  const { id, value, dataset } = e.target;
+  if (dataset.kbSubtask) cardActions.finishSubtask(K.openId, Number(dataset.kbSubtask), e.target.checked);
+  else if (id === "kb-move") requestMove(K.openId, { column_id: Number(value), lane_id: findCard(K.openId).lane_id });
+  else if (id === "kb-owner") cardActions.setField(K.openId, "owner_user_id", Number(value) || null);
+  else if (id === "kb-co-owner" && value) cardActions.setCoOwner(K.openId, Number(value), true);
+  else if (id === "kb-priority") cardActions.setField(K.openId, "priority", Number(value));
+  // Ao digitar, o campo avisa a cada dígito: só vale uma data completa ou o campo vazio.
+  else if (id === "kb-deadline" && e.target.validity.valid) cardActions.setField(K.openId, "deadline", value || null);
+}
+
+function bindDetails() {
+  const el = $("#kb-details");
+  el.addEventListener("change", onDetailsChange);
+  el.addEventListener("input", (e) => {
+    if (e.target.dataset.kbDraft) draftOf(K.openId)[e.target.dataset.kbDraft] = e.target.value;
+  });
+  el.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (e.target.dataset.kbForm === "subtask") cardActions.addSubtask(K.openId);
+    else cardActions.addComment(K.openId);
+  });
 }
 
 function bind() {
@@ -489,9 +633,9 @@ function bind() {
       if (renderPending) renderBoard();
     },
   });
-  $("#kb-details").addEventListener("change", (e) => {
-    if (e.target.id === "kb-move") requestMove(K.openId, { column_id: Number(e.target.value), lane_id: findCard(K.openId).lane_id });
-  });
+  bindDetails();
+  initBlockDialog();
+  initNewCardDialog();
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#kb-teams, #kb-team, [data-kb-act='teams']")) closeTeams();
   });

@@ -23,6 +23,8 @@ export function isStale(card, column, now = Date.now()) {
   return column?.section === SECTION_IN_PROGRESS && (daysInPosition(card, now) ?? 0) >= STALE_DAYS;
 }
 
+export const cardRef = (card) => card.custom_id || `#${card.card_id}`;
+
 export const isPersonOn = (card, userId) => card.owner_user_id === userId || card.co_owner_ids.includes(userId);
 
 /**

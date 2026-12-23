@@ -83,6 +83,7 @@
           </button>
         </div>
       </div>
+      <div class="timer-bar" id="timer-bar" hidden></div>
     </header>
 
     <nav class="stepper" aria-label="Etapas">
@@ -285,6 +286,7 @@
           </button>
           <span class="muted small" id="kb-updated" aria-live="polite"></span>
           <button type="button" class="btn-icon" id="kb-refresh" data-kb-act="refresh" aria-label="Atualizar quadro" title="Atualizar quadro"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+          <button type="button" class="btn btn-primary btn-sm" id="kb-new" data-kb-act="new" title="Novo card (tecla C)" hidden><svg class="icon"><use href="#i-plus"></use></svg> Novo card</button>
           <div class="kb-teams" id="kb-teams" hidden>
             <input type="search" id="kb-team-q" placeholder="Buscar time" aria-label="Buscar time" />
             <div id="kb-team-list"></div>
@@ -465,6 +467,76 @@
         <footer class="dialog-footer">
           <button value="cancel" class="btn btn-secondary">Cancelar</button>
           <button value="ok" class="btn btn-primary" id="confirm-ok">Confirmar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Lançar horas em um card (Kanban e cronômetro) -->
+    <dialog id="log-dialog" class="dialog dialog-sm" aria-labelledby="log-title">
+      <form class="dialog-body" id="log-form" novalidate>
+        <header class="dialog-header"><h2 id="log-title">Lançar horas</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+          <p id="log-card"></p>
+          <div class="form-grid form-grid-2">
+            <div class="field"><label for="log-time">Tempo</label><input type="text" id="log-time" placeholder="1:30, 45m ou 1,5" autocomplete="off" /></div>
+            <div class="field"><label for="log-date">Data</label><input type="date" id="log-date" /></div>
+            <div class="field span-2"><label for="log-subtask">Subtarefa</label><select id="log-subtask"></select></div>
+            <div class="field span-2"><label for="log-category">Categoria</label><select id="log-category"></select></div>
+            <div class="field span-2"><label for="log-comment">Comentário</label><textarea id="log-comment" rows="2" maxlength="1000"></textarea></div>
+          </div>
+          <div id="log-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="log-save">Lançar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: bloquear card -->
+    <dialog id="kb-block-dialog" class="dialog dialog-sm" aria-labelledby="kb-block-title">
+      <form class="dialog-body" id="kb-block-form" novalidate>
+        <header class="dialog-header"><h2 id="kb-block-title">Bloquear card</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+            <div class="field"><label for="kb-block-reason">Motivo</label><select id="kb-block-reason"></select></div>
+            <div class="field"><label for="kb-block-comment">O que está impedindo?</label><textarea id="kb-block-comment" rows="2" maxlength="1000"></textarea></div>
+          <div id="kb-block-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="kb-block-save">Bloquear</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- Kanban: novo card -->
+    <dialog id="kb-new-dialog" class="dialog" aria-labelledby="kb-new-heading">
+      <form class="dialog-body" id="kb-new-form" novalidate>
+        <header class="dialog-header"><h2 id="kb-new-heading">Novo card</h2>
+          <button type="button" class="btn-icon" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"></use></svg></button></header>
+        <div class="settings-section">
+          <div class="form-grid form-grid-2">
+            <div class="field span-2"><label for="kb-new-title">Título</label><input type="text" id="kb-new-title" maxlength="1000" autocomplete="off" /></div>
+            <div class="field span-2"><label for="kb-new-description">Descrição</label><textarea id="kb-new-description" rows="3"></textarea></div>
+            <div class="field span-2 kb-parent" id="kb-new-parent-field"><label for="kb-new-parent">Card pai</label>
+              <input type="text" id="kb-new-parent" placeholder="Número ou título (opcional)" autocomplete="off" />
+              <div class="kb-parent-chosen" id="kb-new-parent-chosen" hidden></div>
+              <div class="kb-parent-list" id="kb-new-parent-list" hidden></div></div>
+            <div class="field"><label for="kb-new-column">Coluna</label><select id="kb-new-column"></select></div>
+            <div class="field" id="kb-new-lane-field"><label for="kb-new-lane">Raia</label><select id="kb-new-lane"></select></div>
+            <div class="field"><label for="kb-new-type">Tipo</label><select id="kb-new-type"></select></div>
+            <div class="field"><label for="kb-new-owner">Responsável</label><select id="kb-new-owner"></select></div>
+            <div class="field span-2"><label for="kb-new-co-owner">Corresponsáveis</label><div class="kb-co-owner-field" id="kb-new-co-owners"></div></div>
+            <div class="field"><label for="kb-new-priority">Prioridade</label><select id="kb-new-priority"></select></div>
+            <div class="field"><label for="kb-new-deadline">Prazo</label><input type="date" id="kb-new-deadline" /></div>
+          </div>
+          <div id="kb-new-error" class="alert alert-error" role="alert" hidden></div>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="btn btn-secondary" data-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="kb-new-save">Criar card</button>
         </footer>
       </form>
     </dialog>

@@ -15,7 +15,9 @@ import { looksLikePontoReport, parsePontoReport } from "./ponto-report.js";
 import { extractPdfText } from "./pdf-text.js";
 import { reconcileLaunched } from "./launched-sync.js";
 import { initConference, showConference, resetConference } from "./conference.js";
-import { initKanban, showKanban, hideKanban, resetKanban } from "./kanban.js";
+import { initKanban, showKanban, hideKanban, refreshKanban, resetKanban } from "./kanban.js";
+import { initLogDialog } from "./log-dialog.js";
+import { initTimerBar } from "./timer-bar.js";
 import {
   esc, icon, $, $$, storage, toast, withLoading, openDialog, setupDialogs, confirmDialog,
   applyTheme, downloadBlob,
@@ -133,6 +135,11 @@ async function init() {
   bindProfile();
   initConference({ workedMinutes, onChanged: syncLaunched, needKey: openSettings });
   initKanban({ needKey: openSettings });
+  initLogDialog({ onLogged: () => { // Apontar e Conferir buscam de novo quando forem abertos
+    sync.at = 0;
+    resetConference();
+  } });
+  initTimerBar({ onChange: refreshKanban });
   updateConnectionBadge();
   refreshBmUser();
   keepServerAwake();

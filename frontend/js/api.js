@@ -160,9 +160,27 @@ export const bm = {
   },
 
   kanbanBoard: (boardId) => request(`/api/bm/kanban/boards/${boardId}`, { bm: true }),
-  /** move: { from_column_id, from_lane_id, column_id, lane_id, position?, exceeding_reason? } */
+  /** move: { from_column_id, from_lane_id, column_id, lane_id, position?, exceeding_reason?, changes? } */
   moveCard: (cardId, move) => request(`/api/bm/kanban/cards/${cardId}/position`, { method: "PATCH", bm: true, body: move }),
   kanbanCard: (cardId) => request(`/api/bm/kanban/cards/${cardId}`, { bm: true }),
+
+  createCard: (card) => request("/api/bm/kanban/cards", { method: "POST", bm: true, body: card }),
+  /** changes: { owner_user_id?, priority?, deadline?, co_owner_ids_to_add?, co_owner_ids_to_remove? }; nulo limpa responsável ou prazo */
+  updateCard: (cardId, changes) => request(`/api/bm/kanban/cards/${cardId}`, { method: "PATCH", bm: true, body: changes }),
+  addComment: (cardId, text) => request(`/api/bm/kanban/cards/${cardId}/comments`, { method: "POST", bm: true, body: { text } }),
+  addSubtask: (cardId, description) => request(`/api/bm/kanban/cards/${cardId}/subtasks`, { method: "POST", bm: true, body: { description } }),
+  finishSubtask: (cardId, subtaskId, finished) => request(`/api/bm/kanban/cards/${cardId}/subtasks/${subtaskId}`, { method: "PATCH", bm: true, body: { finished } }),
+  blockCard: (cardId, comment, reason_id) => request(`/api/bm/kanban/cards/${cardId}/block`, { method: "POST", bm: true, body: { comment, reason_id } }),
+  unblockCard: (cardId) => request(`/api/bm/kanban/cards/${cardId}/block`, { method: "DELETE", bm: true }),
+
+  /** kind: "arrival" (chegada) ou "departure" (saída) */
+  boardRules: async (boardId, kind) => (await request(`/api/bm/kanban/boards/${boardId}/rules/${kind}`, { bm: true })).rules,
+
+  async blockReasons(boardId) {
+    const key = `block:${boardId}`;
+    if (!cardsCache.has(key)) cardsCache.set(key, (await request(`/api/bm/kanban/boards/${boardId}/block-reasons`, { bm: true })).reasons);
+    return cardsCache.get(key);
+  },
 
   async loggedTime(fromIso, toIso) {
     const user = await bm.ensureUser();

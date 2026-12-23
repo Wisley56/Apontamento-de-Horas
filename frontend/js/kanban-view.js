@@ -1,16 +1,14 @@
 /**
- * HTML do Kanban: quadro, cards, seletor de times e detalhes. Só monta texto; não guarda estado.
+ * HTML do Kanban: quadro, cards e seletor de times. Só monta texto; não guarda estado.
  */
 
 import { esc, icon } from "./ui.js";
 import { isoToBr } from "./hours.js";
-import { PRIORITIES, columnLoad, daysInPosition, initials, isStale } from "./kanban-board.js";
+import { PRIORITIES, cardRef, columnLoad, daysInPosition, initials, isStale } from "./kanban-board.js";
 
 const CARDS_PER_CELL = 30;
 const AVATAR_TONES = 6;
 
-export const cardRef = (card) => card.custom_id || `#${card.card_id}`;
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const dateBr = (iso) => isoToBr(String(iso).slice(0, 10));
 
 export function avatarHtml(userId, name) {
@@ -27,11 +25,12 @@ function cardHtml(card, column, ctx) {
     <span class="kb-row">${type ? `<span class="kb-tag">${esc(type)}</span>` : ""}<span class="kb-ref">${esc(cardRef(card))}</span>${card.priority !== 3 ? priorityHtml(card.priority) : ""}</span>
     <span class="kb-card-title">${esc(card.title)}</span>
     ${card.is_blocked ? `<span class="kb-tag is-danger">${icon("alert")}<span>${esc(card.block_comment || "Bloqueado")}</span></span>` : ""}
+    ${ctx.timerCardId === card.card_id ? `<span class="kb-tag">${icon("clock")}<span>Cronômetro ligado</span></span>` : ""}
     ${stale ? `<span class="kb-tag is-warn">Parado há ${daysInPosition(card)} dias</span>` : ""}
     <span class="kb-row kb-meta">
       ${card.total_subtasks ? `<span title="Subtarefas concluídas">${icon("check")}${card.finished_subtasks}/${card.total_subtasks}</span>` : ""}
       ${card.deadline ? `<span title="Prazo">${icon("clock")}${esc(dateBr(card.deadline).slice(0, 5))}</span>` : ""}
-      <span class="kb-owner">${avatarHtml(card.owner_user_id, ctx.personName(card.owner_user_id))}</span>
+      ${card.co_owner_ids.length ? `<span class="kb-with" title="Corresponsáveis: ${esc(card.co_owner_ids.map(ctx.personName).join(", "))}">+${card.co_owner_ids.length}</span>` : ""}<span class="kb-owner">${avatarHtml(card.owner_user_id, ctx.personName(card.owner_user_id))}</span>
     </span>
   </button>`;
 }
@@ -115,39 +114,4 @@ export function teamListHtml(boards, workspaceName, selectedId) {
   }
   return [...groups].sort((a, b) => a[0].localeCompare(b[0], "pt-BR")).map(([name, list]) => `<h3>${esc(name)}</h3>${list.map((b) =>
     `<button type="button" class="kb-team ${b.board_id === selectedId ? "is-active" : ""}" data-kb-board="${b.board_id}">${esc(b.name)}</button>`).join("")}`).join("");
-}
-
-function moreHtml(details, ctx) {
-  if (details.error) return `<div class="list-state is-error">${esc(details.error)} <button type="button" class="btn btn-secondary btn-sm" data-kb-act="retry-card">Tentar de novo</button></div>`;
-  if (!details.data) return `<div class="list-state"><span class="spinner spinner-sm"></span> Buscando detalhes…</div>`;
-  const { description, subtasks, comments, url } = details.data;
-  const done = subtasks.filter((s) => s.finished).length;
-  const author = (a) => (a.type === "internal" ? ctx.personName(a.value) : a.value || "Externo");
-  return `<section><h3>Descrição</h3>${description ? `<p class="kb-text">${esc(description)}</p>` : `<p class="muted">Sem descrição.</p>`}</section>
-    <section><h3>Subtarefas <span class="muted">${subtasks.length ? `${done} de ${subtasks.length}` : ""}</span></h3>
-      ${subtasks.length ? `<ul class="kb-subtasks">${subtasks.map((s) => `<li class="${s.finished ? "is-done" : ""}">${s.finished ? icon("check") : `<span class="kb-open" aria-hidden="true"></span>`}<span>${esc(s.description)}<span class="sr-only">${s.finished ? " (concluída)" : " (em aberto)"}</span></span></li>`).join("")}</ul>` : `<p class="muted">Sem subtarefas.</p>`}</section>
-    <section><h3>Comentários <span class="muted">${comments.length || ""}</span></h3>
-      ${comments.length ? comments.map((c) => `<article class="kb-comment"><p><strong>${esc(author(c.author))}</strong> <span class="muted small">${c.created_at ? esc(dateBr(c.created_at)) : ""}</span></p><p class="kb-text">${esc(c.text)}</p></article>`).join("") : `<p class="muted">Sem comentários.</p>`}</section>
-    <a class="btn btn-secondary" href="${esc(url)}" target="_blank" rel="noopener">Abrir no Businessmap</a>`;
-}
-
-export function detailsHtml(card, column, details, ctx) {
-  const days = daysInPosition(card);
-  const type = ctx.typeName(card.type_id);
-  const rows = [
-    ["Responsável", card.owner_user_id ? ctx.personName(card.owner_user_id) : "Sem responsável"],
-    ["Participantes", card.co_owner_ids.map(ctx.personName).join(", ")],
-    ["Prioridade", PRIORITIES[card.priority]],
-    ["Tamanho", card.size],
-    ["Prazo", card.deadline ? dateBr(card.deadline) : ""],
-    ["Nesta posição", days === null ? "" : days === 0 ? "Há menos de um dia" : `Há ${plural(days, "dia", "dias")}`],
-  ].filter(([, v]) => v);
-  const columnName = (c) => [...c.parents.map((p) => p.name), c.name].join(" › ");
-  return `<header class="kb-row">${type ? `<span class="kb-tag">${esc(type)}</span>` : ""}<span class="kb-ref">${esc(cardRef(card))}</span>
-      <button type="button" class="btn-icon" data-kb-act="close" aria-label="Fechar detalhes">${icon("x")}</button></header>
-    <h2 id="kb-details-title">${esc(card.title)}</h2>
-    ${card.is_blocked ? `<p class="kb-block"><strong>Bloqueado.</strong> ${esc(card.block_comment)}</p>` : ""}
-    <div class="field"><label for="kb-move">Coluna</label>
-      <select id="kb-move">${ctx.columns.map((c) => `<option value="${c.column_id}" ${c === column ? "selected" : ""}>${esc(columnName(c))}</option>`).join("")}</select></div>
-    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${moreHtml(details, ctx)}`;
 }

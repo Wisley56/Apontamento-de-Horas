@@ -39,6 +39,20 @@ export function applyMove(cards, cardId, place, changes = {}) {
   return [...rest.slice(0, at), moved, ...rest.slice(at)];
 }
 
+/**
+ * O que muda ao soltar em uma raia: a raia do quadro, o responsável ou a prioridade,
+ * conforme o agrupamento. As chaves são as de buildLanes.
+ */
+export function laneTarget(card, group, laneKey) {
+  const id = laneKey ? Number(laneKey.slice(1)) : null;
+  const target = { lane_id: card.lane_id, changes: {} };
+  if (id === null) return target;
+  if (group === "lane") target.lane_id = id;
+  if (group === "person" && id !== (card.owner_user_id || 0)) target.changes = { owner_user_id: id || null };
+  if (group === "priority" && id !== card.priority) target.changes = { priority: id };
+  return target;
+}
+
 /** Limites que o destino passaria a exceder: [{ name, limit, load }]. */
 export function exceededLimits(cards, card, place, { columns, lanes, bySize = false }) {
   const after = cards.map((c) => (c === card ? { ...c, column_id: place.column_id, lane_id: place.lane_id } : c));

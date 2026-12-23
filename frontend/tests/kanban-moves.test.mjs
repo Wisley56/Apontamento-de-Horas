@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyMove, dropPosition, exceededLimits, isAutoOrdered, pendingCriteria, placeOf } from "../js/kanban-moves.js";
+import { applyMove, dropPosition, exceededLimits, isAutoOrdered, laneTarget, pendingCriteria, placeOf } from "../js/kanban-moves.js";
 
 const col = (column_id, extra = {}) => ({
   column_id, name: `C${column_id}`, section: 3, limit: 0, parents: [], exit_criteria: [], auto_order: false, auto_order_lanes: [], lane_limits: {}, ...extra,
@@ -69,4 +69,16 @@ test("ordenação automática por coluna ou só em uma raia", () => {
   assert.equal(isAutoOrdered(col(1, { auto_order: true }), 1), true);
   assert.equal(isAutoOrdered(col(1, { auto_order_lanes: [2] }), 2), true);
   assert.equal(isAutoOrdered(col(1, { auto_order_lanes: [2] }), 1), false);
+});
+
+test("soltar em outra raia muda raia, responsável ou prioridade conforme o agrupamento", () => {
+  const c = card(1, 1, 10, { owner_user_id: 5, priority: 3 });
+  assert.deepEqual(laneTarget(c, "lane", "l11"), { lane_id: 11, changes: {} });
+  assert.deepEqual(laneTarget(c, "person", "u7"), { lane_id: 10, changes: { owner_user_id: 7 } });
+  assert.deepEqual(laneTarget(c, "person", "u0"), { lane_id: 10, changes: { owner_user_id: null } });
+  assert.deepEqual(laneTarget({ ...c, owner_user_id: null }, "person", "u0").changes, {});
+  assert.deepEqual(laneTarget(c, "priority", "p1").changes, { priority: 1 });
+  for (const [group, key] of [["person", "u5"], ["priority", "p3"], ["none", "all"], ["lane", undefined]]) {
+    assert.deepEqual(laneTarget(c, group, key), { lane_id: 10, changes: {} });
+  }
 });
