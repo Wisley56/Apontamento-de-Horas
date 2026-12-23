@@ -159,6 +159,12 @@ export const bm = {
     return cardsCache.get("kanban-directory");
   },
 
+  /** scope: "mine" (quadros em que a pessoa está) ou "all" */
+  async kanbanOverview(scope) {
+    const user = await bm.ensureUser();
+    return request(`/api/bm/kanban/overview?${new URLSearchParams({ scope, user_id: user.user_id })}`, { bm: true });
+  },
+
   kanbanBoard: (boardId) => request(`/api/bm/kanban/boards/${boardId}`, { bm: true }),
   /** move: { from_column_id, from_lane_id, column_id, lane_id, position?, exceeding_reason?, changes? } */
   moveCard: (cardId, move) => request(`/api/bm/kanban/cards/${cardId}/position`, { method: "PATCH", bm: true, body: move }),

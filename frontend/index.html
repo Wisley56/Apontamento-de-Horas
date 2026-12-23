@@ -278,38 +278,46 @@
       </section>
 
       <!-- Kanban -->
-      <section id="view-kanban" aria-labelledby="kb-team-name" hidden>
-        <div class="kb-top">
-          <button type="button" class="kb-team-btn" id="kb-team" data-kb-act="teams" aria-expanded="false" aria-controls="kb-teams" disabled>
-            <h1 id="kb-team-name">Escolha um time</h1>
-            <svg class="icon"><use href="#i-chevron-down"></use></svg>
-          </button>
-          <span class="muted small" id="kb-updated" aria-live="polite"></span>
-          <button type="button" class="btn-icon" id="kb-refresh" data-kb-act="refresh" aria-label="Atualizar quadro" title="Atualizar quadro"><svg class="icon"><use href="#i-refresh"></use></svg></button>
-          <button type="button" class="btn btn-primary btn-sm" id="kb-new" data-kb-act="new" title="Novo card (tecla C)" hidden><svg class="icon"><use href="#i-plus"></use></svg> Novo card</button>
-          <div class="kb-teams" id="kb-teams" hidden>
-            <input type="search" id="kb-team-q" placeholder="Buscar time" aria-label="Buscar time" />
-            <div id="kb-team-list"></div>
-          </div>
+      <section id="view-kanban" aria-label="Kanban" hidden>
+        <div class="segmented kb-modes" role="group" aria-label="Visão do Kanban">
+          <button type="button" data-kb-mode="board">Quadro</button>
+          <button type="button" data-kb-mode="focus">Meu foco</button>
+          <button type="button" data-kb-mode="teams">Todos os times</button>
         </div>
-        <div class="kb-filters" id="kb-filters" hidden>
-          <div class="search">
-            <svg class="icon"><use href="#i-search"></use></svg>
-            <input type="search" id="kb-q" placeholder="Buscar card ou número" aria-label="Buscar card ou número" />
+        <div id="kb-board-view">
+          <div class="kb-top">
+            <button type="button" class="kb-team-btn" id="kb-team" data-kb-act="teams" aria-expanded="false" aria-controls="kb-teams" disabled>
+              <h1 id="kb-team-name">Escolha um time</h1>
+              <svg class="icon"><use href="#i-chevron-down"></use></svg>
+            </button>
+            <span class="muted small" id="kb-updated" aria-live="polite"></span>
+            <button type="button" class="btn-icon" id="kb-refresh" data-kb-act="refresh" aria-label="Atualizar quadro" title="Atualizar quadro"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+            <button type="button" class="btn btn-primary btn-sm" id="kb-new" data-kb-act="new" title="Novo card (tecla C)" hidden><svg class="icon"><use href="#i-plus"></use></svg> Novo card</button>
+            <div class="kb-teams" id="kb-teams" hidden>
+              <input type="search" id="kb-team-q" placeholder="Buscar time" aria-label="Buscar time" />
+              <div id="kb-team-list"></div>
+            </div>
           </div>
-          <div class="kb-people" id="kb-people" role="group" aria-label="Filtrar por pessoa"></div>
-          <select id="kb-person" aria-label="Pessoa"></select>
-          <button type="button" class="chip" data-kb-act="mine">Só meus</button>
-          <button type="button" class="chip" data-kb-act="blocked">Bloqueados</button>
-          <button type="button" class="chip" data-kb-act="stale" title="Em andamento e há 5 dias ou mais na mesma posição">Parados</button>
-          <select id="kb-type" aria-label="Tipo de card"></select>
-          <button type="button" class="btn btn-ghost btn-sm" data-kb-act="clear" hidden>Limpar filtros</button>
-          <select id="kb-group" aria-label="Agrupar em raias"></select>
-          <select id="kb-workflow" aria-label="Fluxo do quadro"></select>
+          <div class="kb-filters" id="kb-filters" hidden>
+            <div class="search">
+              <svg class="icon"><use href="#i-search"></use></svg>
+              <input type="search" id="kb-q" placeholder="Buscar card ou número" aria-label="Buscar card ou número" />
+            </div>
+            <div class="kb-people" id="kb-people" role="group" aria-label="Filtrar por pessoa"></div>
+            <select id="kb-person" aria-label="Pessoa"></select>
+            <button type="button" class="chip" data-kb-act="mine">Só meus</button>
+            <button type="button" class="chip" data-kb-act="blocked">Bloqueados</button>
+            <button type="button" class="chip" data-kb-act="stale" title="Em andamento e há 5 dias ou mais na mesma posição">Parados</button>
+            <select id="kb-type" aria-label="Tipo de card"></select>
+            <button type="button" class="btn btn-ghost btn-sm" data-kb-act="clear" hidden>Limpar filtros</button>
+            <select id="kb-group" aria-label="Agrupar em raias"></select>
+            <select id="kb-workflow" aria-label="Fluxo do quadro"></select>
+          </div>
+          <div class="kb-notice" id="kb-notice" aria-live="polite"></div>
+          <div class="kb-board" id="kb-board"></div>
+          <aside class="kb-details" id="kb-details" aria-labelledby="kb-details-title" hidden></aside>
         </div>
-        <div class="kb-notice" id="kb-notice" aria-live="polite"></div>
-        <div class="kb-board" id="kb-board"></div>
-        <aside class="kb-details" id="kb-details" aria-labelledby="kb-details-title" hidden></aside>
+        <div id="kb-overview" hidden></div>
       </section>
     </main>
 

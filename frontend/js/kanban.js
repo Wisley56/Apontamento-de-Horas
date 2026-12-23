@@ -1,13 +1,13 @@
 /**
- * Aba Kanban: escolha do time (quadro do Businessmap), filtros, raias, movimentação e criação de cards.
- * As gravações do painel do card ficam em kanban-card-actions.js.
+ * Aba Kanban, visão Quadro: escolha do time (quadro do Businessmap), filtros, raias, movimentação e criação de cards.
+ * As gravações do painel do card ficam em kanban-card-actions.js; as outras visões, em kanban-overview-screen.js.
  *
  * Ao mover, a tela muda na hora e a gravação segue numa fila, na ordem em que foi feita.
  * Se o Businessmap recusar, o card volta ao lugar.
  */
 
 import { bm, getApiKey } from "./api.js";
-import { esc, icon, $, storage, normalizeLabel, toast, openDialog, confirmDialog } from "./ui.js";
+import { esc, icon, $, $$, storage, normalizeLabel, toast, openDialog, confirmDialog } from "./ui.js";
 import { PRIORITIES, SECTION_ARCHIVE, SECTION_DONE, buildLanes, cardRef, filterCards } from "./kanban-board.js";
 import { initDrag, isDragging } from "./kanban-drag.js";
 import { EXCEEDING, applyMove, dropPosition, exceededLimits, isAutoOrdered, laneTarget, pendingCriteria, placeOf } from "./kanban-moves.js";
@@ -15,6 +15,7 @@ import { createCardActions } from "./kanban-card-actions.js";
 import { detailsHtml } from "./kanban-details-view.js";
 import { initBlockDialog } from "./kanban-block-dialog.js";
 import { initNewCardDialog, openNewCardDialog } from "./kanban-new-card-dialog.js";
+import { initOverview, invalidateOverview, invalidateToday, refreshOverview, resetOverview, showOverview } from "./kanban-overview-screen.js";
 import { optionsHtml } from "./kanban-options.js";
 import { refusalText, refusedBy, rulesFor } from "./kanban-rules.js";
 import { avatarHtml, boardHtml, teamListHtml } from "./kanban-view.js";
@@ -29,7 +30,7 @@ const RULE_MS = 15000; // a explicação de uma regra é mais longa
 const UNDO_REASON = "Movimentação desfeita";
 const NO_FILTER = { q: "", person: null, type: null, only: "" };
 
-const prefs = { boardId: null, group: {}, collapsed: {}, ...storage.get(PREFS_KEY, {}) };
+const prefs = { mode: "board", boardId: null, group: {}, collapsed: {}, ...storage.get(PREFS_KEY, {}) };
 let K = emptyState();
 let hooks = {};
 let loadToken = 0;
@@ -40,7 +41,7 @@ let renderPending = false;
 function emptyState() {
   return {
     boards: [], directory: null, board: null, workflowId: null, loadedAt: 0, loading: false, error: "",
-    filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {},
+    filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {}, pendingId: null,
   };
 }
 
@@ -49,6 +50,7 @@ function save(run) {
   saveCount++;
   const result = saveQueue.then(run);
   saveQueue = result.catch(() => {}); // quem chamou trata o erro; a fila segue
+  invalidateOverview();
   return result;
 }
 
@@ -70,16 +72,63 @@ const cardActions = createCardActions({
 
 /** O cronômetro mudou: atualiza o card e o painel, se a aba estiver aberta. */
 export function refreshKanban() {
-  if (!$("#view-kanban").hidden) render();
+  if ($("#view-kanban").hidden) return;
+  if (isBoardMode()) render();
+  else refreshOverview();
 }
 
-/** @param {{ needKey?: () => void }} h */
+/** Horas foram lançadas em qualquer tela. */
+export const refreshKanbanHours = invalidateToday;
+
+/** @param {{ needKey?: () => void, dailyMinutes: () => number }} h */
 export function initKanban(h = {}) {
   hooks = h;
   bind();
+  initOverview({ openBoard, dailyMinutes: h.dailyMinutes, afterSaves: () => saveQueue });
+}
+
+const isBoardMode = () => prefs.mode === "board" || !getApiKey();
+
+function setMode(mode) {
+  hideKanban();
+  prefs.mode = mode;
+  savePrefs();
+  showKanban();
+}
+
+/** Vai para o quadro de um time e, se pedido, abre um card. */
+function openBoard(boardId, cardId = null) {
+  K.pendingId = cardId;
+  const isCurrent = boardId === prefs.boardId;
+  if (isCurrent && cardId && !findCard(cardId)) K.loadedAt = 0; // o card pode ter chegado depois da última busca
+  if (!isCurrent) switchBoard(boardId);
+  setMode("board");
+  if (!K.loading) openPending();
+}
+
+function openPending() {
+  const id = K.pendingId;
+  K.pendingId = null;
+  if (!id || !K.board) return;
+  const card = findCard(id);
+  const target = card && K.board.workflows.find((w) => w.columns.some((c) => c.column_id === card.column_id));
+  if (!target) return toast("O card não está mais neste quadro.", "warn");
+  K.workflowId = target.workflow_id;
+  K.filter = { ...NO_FILTER };
+  render();
+  openCard(id);
 }
 
 export function showKanban() {
+  const board = isBoardMode();
+  $$("[data-kb-mode]").forEach((b) => {
+    const on = b.dataset.kbMode === (board ? "board" : prefs.mode);
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-pressed", on);
+  });
+  $("#kb-board-view").hidden = !board;
+  $("#kb-overview").hidden = board;
+  if (!board) return showOverview(prefs.mode);
   if (getApiKey() && !K.loading && Date.now() - K.loadedAt > RELOAD_GAP_MS) load();
   else render();
 }
@@ -95,6 +144,7 @@ export function hideKanban() {
 export function resetKanban() {
   loadToken++;
   K = emptyState();
+  resetOverview();
 }
 
 const savePrefs = () => storage.set(PREFS_KEY, prefs);
@@ -134,16 +184,23 @@ async function load() {
   }
   K.loading = false;
   render();
+  if (!K.error) openPending();
   if (!prefs.boardId && !K.error) openTeams();
 }
 
 function selectBoard(id) {
   closeTeams();
   if (id === prefs.boardId && K.board) return;
+  switchBoard(id);
+  load();
+}
+
+function switchBoard(id) {
+  loadToken++; // descarta a busca do quadro anterior
+  K.loading = false;
   prefs.boardId = id;
   savePrefs();
-  Object.assign(K, { board: null, workflowId: null, filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {} });
-  load();
+  Object.assign(K, { board: null, workflowId: null, filter: { ...NO_FILTER }, expanded: new Set(), openId: null, details: {}, drafts: {}, loadedAt: 0 });
 }
 
 async function loadDetails(id) {
@@ -506,7 +563,7 @@ function renderTeams() {
 }
 
 function openTeams() {
-  if (!K.boards.length || $("#view-kanban").hidden) return;
+  if (!K.boards.length || $("#view-kanban").hidden || !isBoardMode()) return;
   $("#kb-team-q").value = "";
   renderTeams();
   $("#kb-teams").hidden = false;
@@ -555,6 +612,8 @@ const ACTIONS = {
 function onClick(e) {
   const removed = e.target.closest("#kb-details [data-co-owner-remove]");
   if (removed) return cardActions.setCoOwner(K.openId, Number(removed.dataset.coOwnerRemove), false);
+  const mode = e.target.closest("[data-kb-mode]")?.dataset.kbMode;
+  if (mode) return setMode(mode);
   const el = e.target.closest("[data-kb-act], [data-kb-card], [data-kb-board], [data-kb-person], [data-kb-collapse], [data-kb-more]");
   if (!el) return;
   const d = el.dataset;
@@ -570,7 +629,7 @@ function onClick(e) {
 }
 
 function onKeydown(e) {
-  if ($("#view-kanban").hidden || document.querySelector("dialog[open]")) return;
+  if ($("#view-kanban").hidden || !isBoardMode() || document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     if (!$("#kb-teams").hidden) {
       closeTeams();
