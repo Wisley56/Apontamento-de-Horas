@@ -37,8 +37,12 @@ Aplicação web para calcular as horas trabalhadas a partir das batidas de ponto
   - colunas acima do limite ficam destacadas (limites de áreas mescladas ainda não são considerados);
   - **mover cards** arrastando (no celular, segure o card), com `Shift` + `←`/`→` no card em foco ou pelo campo Coluna dos detalhes. A mudança é gravada no Businessmap e pode ser desfeita; se for recusada, o card volta ao lugar;
   - ao passar de um limite, vale a política do quadro (livre, com motivo ou proibido); critérios de saída pendentes pedem confirmação;
+  - se o quadro tiver uma regra de chegada ou de saída que o card não atende, o app busca a regra e mostra as condições;
   - se outra pessoa já moveu o card, o app avisa e atualiza o quadro em vez de sobrescrever;
-  - clique no card para ver descrição, subtarefas e comentários.
+  - em raias por pessoa ou por prioridade, soltar o card em outra raia muda o responsável ou a prioridade;
+  - clique no card para ver a descrição e, no mesmo painel, **lançar horas**, trocar responsável, corresponsáveis, prioridade e prazo, concluir ou criar subtarefas, comentar e **bloquear**;
+  - **novo card** pelo botão ou pela tecla `C`, com card pai opcional (alguns quadros o exigem).
+- **Cronômetro**: iniciado no painel do card, aparece no topo em todas as abas e continua ao recarregar a página (fica só neste navegador). Há um por vez; ao parar, ele abre o lançamento já preenchido, e o tempo só é apagado depois de lançado.
 - **Resultado sempre em dia:** ao abrir o passo 3 ou voltar para o Apontar, o app confere em segundo plano (uma consulta) o que está lançado no Businessmap no período. Lançamentos feitos direto no Businessmap ou em outro computador também contam.
 - **Exportação Excel** com batidas, totais, tipo, cards lançados e status.
 - **Meu perfil**: o avatar no canto superior direito (visível quando conectado) abre uma tela de consulta com o nome completo, o usuário, o e-mail e a foto cadastrados no Businessmap. Para alterar esses dados, use **Minha conta** no próprio Businessmap.
@@ -106,8 +110,18 @@ apontamento-horas/
 │   │   ├── kanban.js    # Aba Kanban: estado, busca e ações
 │   │   ├── kanban-board.js # Filtros, raias e limites do quadro (puro, testável)
 │   │   ├── kanban-moves.js # Posição, limites e critérios ao mover (puro, testável)
+│   │   ├── kanban-rules.js # Explica regras de chegada e saída (puro, testável)
 │   │   ├── kanban-drag.js  # Arrastar e soltar com mouse ou toque
-│   │   ├── kanban-view.js  # HTML do quadro e dos detalhes do card
+│   │   ├── kanban-view.js  # HTML do quadro
+│   │   ├── kanban-details-view.js # HTML do painel do card
+│   │   ├── kanban-card-actions.js # Gravações do painel do card
+│   │   ├── kanban-options.js # Opções dos campos de seleção
+│   │   ├── kanban-new-card-dialog.js, kanban-block-dialog.js # Diálogos do Kanban
+│   │   ├── kanban-co-owners.js # Campo de corresponsáveis
+│   │   ├── kanban-parent-picker.js # Escolha do card pai
+│   │   ├── log-dialog.js # Lançar horas em um card
+│   │   ├── timer.js     # Regras do cronômetro (puro, testável)
+│   │   ├── timer-bar.js # Cronômetro na barra do topo
 │   │   ├── ui.js        # Helpers de interface
 │   │   └── app.js       # Orquestração dos 3 passos
 │   └── tests/hours.test.mjs
@@ -121,5 +135,6 @@ apontamento-horas/
 - A conferência usa `GET /loggedTime` e completa card, quadro, subtarefa e categoria. A edição usa `PATCH /loggedTime/{id}` (tempo, comentário, data e categoria), e a exclusão usa `DELETE /loggedTime/{id}`.
 - O Kanban usa `GET /boards/{id}/currentStructure` e `GET /cards` a cada busca (em geral, duas consultas) e só repete ao voltar à aba depois de um minuto ou pelo botão de atualizar.
 - Mover um card usa `GET /cards/{id}` (confere se ele ainda está no mesmo lugar) e `PATCH /cards/{id}` com `column_id`, `lane_id`, `position` e, se preciso, `exceeding_reason`.
+- Chamadas que criam algo (horas, cards, comentários, subtarefas) não são repetidas depois de um erro 502, 503 ou 504, porque o Businessmap pode ter gravado antes de falhar.
 - Todos os lançamentos de um envio vão em um único `POST /loggedTime/createMany`. Se um item for recusado, nenhum é salvo.
 - Limites padrão da API: 30 requisições por minuto e 600 por hora. Ao receber 429 com espera curta, o backend tenta de novo automaticamente.
